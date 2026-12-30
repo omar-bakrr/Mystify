@@ -249,7 +249,7 @@ if idx != self.last || self.tex.is_none() {
 if let Some(id) = self.tex {
     let mut p = ui.painter();
     let r = radius.max(0.);
-    f r <= 0.5 {
+    if r <= 0.5 {
         p.video_nv12(a, id, fw, fh);
         } else {
             let mask = p.add_mask(a, r, false, Default::default());
