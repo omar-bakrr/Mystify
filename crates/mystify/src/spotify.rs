@@ -166,6 +166,7 @@ impl Desk {
             if covers && pane_mode && !mix_editor { side } else { Rect::default() },
             if list_find { list_find_rect } else { Rect::default() },
             if auto_hide && hover_t > 0.05 { shelf } else { Rect::default() },
+            Rect::default(),
         ];
 
         let has_bg = self.has_background();

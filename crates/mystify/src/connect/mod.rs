@@ -490,7 +490,8 @@ fn merge_web_devices(view: &mut ClusterView, web: &[DeviceView], local_id: &str)
             continue;
         }
         let mut entry = d.clone();
-        entry.is_active = !view.active_device_id.is_empty() && entry.id == view.active_device_id;
+        entry.is_active = (!view.active_device_id.is_empty() && entry.id == view.active_device_id)
+            || (view.active_device_id.is_empty() && d.is_active);
         view.devices.push(entry);
         added = true;
     }
@@ -785,30 +786,38 @@ impl Client {
     }
 
     async fn web_devices(&self, active: &str) -> Result<Vec<DeviceView>> {
-        let token = self.session.token().await.map_err(|_| "Sign in again")?;
-        let resp = self
-            .http
-            .get("https://api.spotify.com/v1/me/player/devices")
-            .bearer_auth(&token)
-            .header("Accept", "application/json")
-            .send()
-            .await
-            .map_err(|_| "Connect unavailable")?;
-        match resp.status().as_u16() {
-            200..=299 => {
-                let body: Value = resp.json().await.map_err(|_| "Incomplete response")?;
-                Ok(parse_web_devices(&body, active, &self.id))
-            }
-            429 => {
-                diagnostic("Web devices HTTP", 429);
-                Err("Rate limited")
-            }
-            403 | 404 => Ok(Vec::new()),
-            status => {
-                diagnostic("Web devices HTTP", status as u64);
-                Ok(Vec::new())
+        let mut token = self.session.token().await.map_err(|_| "Sign in again")?;
+        for attempt in 0..2 {
+            let resp = self
+                .http
+                .get("https://api.spotify.com/v1/me/player/devices")
+                .bearer_auth(&token)
+                .header("Accept", "application/json")
+                .send()
+                .await
+                .map_err(|_| "Connect unavailable")?;
+            match resp.status().as_u16() {
+                200..=299 => {
+                    let body: Value = resp.json().await.map_err(|_| "Incomplete response")?;
+                    return Ok(parse_web_devices(&body, active, &self.id));
+                }
+                401 if attempt == 0 => {
+                    diagnostic("Web devices HTTP", 401);
+                    let _ = self.session.refresh_after_unauthorized(&token).await;
+                    token = self.session.token().await.map_err(|_| "Sign in again")?;
+                }
+                429 => {
+                    diagnostic("Web devices HTTP", 429);
+                    return Err("Rate limited");
+                }
+                403 | 404 => return Ok(Vec::new()),
+                status => {
+                    diagnostic("Web devices HTTP", status as u64);
+                    return Ok(Vec::new());
+                }
             }
         }
+        Ok(Vec::new())
     }
 
     async fn web_transfer(&self, to: &str, paused: bool) -> Result<()> {
@@ -985,10 +994,15 @@ async fn refresh_web_devices_if_due(
     cache: &WebDevicesCache,
     force: bool,
 ) {
+    let cooldown = if force {
+        Duration::from_secs(3)
+    } else {
+        Duration::from_secs(30)
+    };
     let due = cache
         .lock()
         .ok()
-        .is_some_and(|g| force || g.1.is_none_or(|at| at.elapsed() >= Duration::from_secs(30)));
+        .is_some_and(|g| g.1.is_none_or(|at| at.elapsed() >= cooldown));
     if !due {
         return;
     }
@@ -1595,7 +1609,7 @@ async fn handle_request(
                 }
                 Err(e) => set_error(view, e),
             }
-            refresh_web_devices_if_due(client, view, web_cache, false).await;
+            refresh_web_devices_if_due(client, view, web_cache, true).await;
         }
         Request::Command { target, command } => {
             match client.send_command(&target, &command).await {
@@ -1646,6 +1660,39 @@ mod tests {
     use mystify_core::proxy::{ProxyMode, ProxySettings};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
+
+    #[test]
+    fn merge_web_devices_preserves_active_flag_when_cluster_active_is_empty() {
+        let mut view = ClusterView {
+            active_device_id: String::new(),
+            devices: Vec::new(),
+            ..Default::default()
+        };
+        let web = vec![
+            DeviceView {
+                id: "echo".into(),
+                name: "Echo Dot".into(),
+                kind: DeviceKind::Speaker,
+                is_active: true,
+                can_play: true,
+                can_transfer: true,
+                ..Default::default()
+            },
+            DeviceView {
+                id: "local".into(),
+                name: "This PC".into(),
+                kind: DeviceKind::Computer,
+                is_active: false,
+                can_play: true,
+                can_transfer: true,
+                ..Default::default()
+            },
+        ];
+        merge_web_devices(&mut view, &web, "local");
+        assert_eq!(view.devices.len(), 1);
+        assert_eq!(view.devices[0].id, "echo");
+        assert!(view.devices[0].is_active);
+    }
 
     #[test]
     fn dealer_gzip_and_invalid_request() {

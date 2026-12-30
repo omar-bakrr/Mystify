@@ -607,15 +607,32 @@ impl Desk {
                                         Some(Icon::Info),
                                         tr("This device can't receive playback."),
                                     );
-                                } else if !direct && !self.v.casting.upnp.is_active() && cluster.active_device_id.is_empty() {
-                                    ui.ctx.toast(
-                                        Some(Icon::Info),
-                                        tr("There is no active playback to transfer."),
-                                    );
                                 } else {
                                     transfer = Some(dev.id.clone());
                                 }
                             }
+                        }
+                    } else if connected {
+                        ui.space(6.);
+                        let h = row(ui, 24.);
+                        center(
+                            ui,
+                            h,
+                            tr("No other devices found"),
+                            12.5,
+                            Weight::Medium,
+                            FAINT,
+                        );
+                        let b = row(ui, 38.);
+                        if pill(
+                            ui,
+                            "connect-refresh",
+                            Rect::from_center_size(b.center(), vec2(126., 34.)),
+                            tr("Refresh"),
+                            Some(Icon::Repeat),
+                            false,
+                        ) {
+                            self.connect.refresh();
                         }
                     }
                 });
@@ -837,7 +854,7 @@ impl Desk {
             self.now_cover(ui, a)
         }
     }
-    /// The artwork of the big player: a press plays or pauses, and a hover corner button opens the zoomable cover preview.
+    /// A press plays or pauses, except on the download and enlarge buttons.
     fn stage_art(&mut self, ui: &mut Ui, a: Rect) {
         self.now_art(ui, a);
         let song_art = self
@@ -847,28 +864,32 @@ impl Desk {
             .filter(|t| t.narration.is_none() && !t.art.sources.is_empty())
             .filter(|t| !((self.extra.canvas || self.extra.animated_cover) && !self.movie.frames.is_empty() && t.uri == self.movie.uri))
             .map(|t| t.art.clone());
-        let zoom_rect = sub(a, (a.width() - 46.).max(4.), 10., 36., 36.);
-        let over_zoom = song_art.is_some() && ui.ctx.input.pointer.is_some_and(|p| zoom_rect.contains(p));
+        let side = ((a.width() - 26.) * 0.5).min(36.);
+        let zoom_rect = sub(a, a.width() - side - 10., 10., side, side);
+        let download_rect = zoom_rect.translate(vec2(-side - 6., 0.));
+        let over_button = song_art.is_some() && ui.ctx.input.pointer.is_some_and(|p| zoom_rect.contains(p) || download_rect.contains(p));
         let r = hit(ui, "art", a, if self.audio.is_playing() { tr("Pause") } else { tr("Play") }).0;
-        let mut opened = false;
         if let Some(art) = song_art {
-            let show = ui
-                .ctx
-                .animate_bool(ui.make_id("stage-art-zoom-vis"), r.hovered || over_zoom, Tuning::SNAP)
-                .clamp(0., 1.);
+            let focused = [r.id, ui.make_id("download-artwork"), ui.make_id("stage-enlarge-artwork")]
+                .into_iter().any(|id| ui.ctx.shows_focus(id));
+            let show = if focused { 1. } else {
+                ui.ctx.animate_bool(ui.make_id("stage-art-zoom-vis"), r.hovered || over_button, Tuning::SNAP).clamp(0., 1.)
+            };
             if show > 0.01 {
                 let prev = ui.opacity;
                 ui.opacity = prev * show;
-                ui.painter().fill(zoom_rect, Corner::Capsule, Color::black(0.64));
-                ui.painter().stroke(zoom_rect, Corner::Capsule, 1., Color::white(0.18));
+                for button in [download_rect, zoom_rect] {
+                    ui.painter().fill(button, Corner::Capsule, Color::black(0.64));
+                    ui.painter().stroke(button, Corner::Capsule, 1., Color::white(0.18));
+                }
+                self.download_artwork_button(ui, download_rect, &art);
                 if icon(ui, "stage-enlarge-artwork", zoom_rect, Icon::ArrowsOut, tr("Enlarge artwork"), false) {
                     self.open_artwork_preview(ui.ctx, a, &art, false, false);
-                    opened = true;
                 }
                 ui.opacity = prev;
             }
         }
-        if !opened && !over_zoom && r.clicked() {
+        if r.clicked() && (!over_button || ui.ctx.shows_focus(r.id)) {
             self.toggle()
         } else if r.secondary_clicked {
             self.song_menu(ui.ctx)

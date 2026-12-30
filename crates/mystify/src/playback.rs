@@ -3,6 +3,8 @@ use menus::Menu;
 use mystify_player::{UpcomingItem, UpcomingSource};
 use std::hash::{Hash, Hasher};
 pub const COMPACT_BAR: f32 = 740.;
+/// From here on even the bar with two rows has room for a cover of its full height.
+const WIDE_COVER: f32 = 560.;
 
 impl BarTool {
     fn info(self) -> (Icon, &'static str, Option<Pane>) {
@@ -123,6 +125,7 @@ pub struct Movie {
     pub video_retry_at: f64,
     pub video_failures: u32,
     tex: Option<ImageId>,
+    tex_size: (u32, u32),
     last: usize,
     pub frame_w: u32,
     pub frame_h: u32,
@@ -147,6 +150,7 @@ impl Movie {
         if let Some(id) = self.tex.take() {
             ctx.remove_image(id)
         }
+        self.tex_size = (0, 0);
         self.frames.clear();
         self.frames.shrink_to_fit();
         self.last = 0;
@@ -181,19 +185,17 @@ impl Movie {
         self.meta_failures = self.meta_failures.saturating_add(1);
         self.meta_retry_at = now + canvas_retry_delay(self.meta_failures);
     }
-    pub fn video_loaded(&mut self, now: f64, frames: Vec<Arc<Vec<u8>>>, width: u32, height: u32) {
-    if (self.frame_w, self.frame_h) != (width, height) {
-        self.tex = None;
-    }
-        self.frame_w = width;
-        self.frame_h = height;
-        self.frames = frames;
-        self.available = Some(true);
-        self.video_failures = 0;
-        self.video_retry_at = 0.;
-        self.start = now;
-        self.last = 0;
-    }
+pub fn video_loaded(&mut self, now: f64, frames: Vec<Arc<Vec<u8>>>, width: u32, height: u32) {
+    self.frame_w = width;
+    self.frame_h = height;
+    self.frames = frames;
+    self.available = Some(true);
+    self.video_failures = 0;
+    self.video_retry_at = 0.;
+    self.start = now;
+    self.last = 0;
+}
+
     pub fn video_failed(&mut self, now: f64) {
         self.frames.clear();
         self.frames.shrink_to_fit();
@@ -228,24 +230,32 @@ impl Movie {
         } else {
             self.last
         };
-        let (fw, fh) = (self.frame_w.max(2), self.frame_h.max(2));
-        if idx != self.last || self.tex.is_none() {
-            self.tex = ui
-                .ctx
-                .upload_nv12(self.tex, fw, fh, self.frames[idx].clone());
-            self.last = idx
-        }
-        if let Some(id) = self.tex {
-            let mut p = ui.painter();
-            let r = radius.max(0.);
-            if r <= 0.5 {
-                p.video_nv12(a, id, fw, fh);
-            } else {
-                let mask = p.add_mask(a, r, false, Default::default());
-                p.with_mask(mask, |p| p.video_nv12(a, id, fw, fh));
-            }
-        }
+let (fw, fh) = (self.frame_w.max(2), self.frame_h.max(2));
+if self.tex_size != (fw, fh) {
+    if let Some(id) = self.tex.take() {
+        ui.ctx.remove_image(id);
     }
+    self.tex_size = (0, 0);
+}
+if idx != self.last || self.tex.is_none() {
+    self.tex = ui
+        .ctx
+        .upload_nv12(self.tex, fw, fh, self.frames[idx].clone());
+    if self.tex.is_some() {
+        self.tex_size = (fw, fh);
+    }
+    self.last = idx
+}
+if let Some(id) = self.tex {
+    let mut p = ui.painter();
+    let r = radius.max(0.);
+    if r <= 0.5 {
+        p.video_nv12(a, id, fw, fh);
+    } else {
+        let mask = p.add_mask(a, r, false, Default::default());
+        p.with_mask(mask, |p| p.video_nv12(a, id, fw, fh));
+    }
+}
 }
 fn displayed_progress_step(position_ms: u64, duration_ms: u64, seek: Option<f32>, step_ms: u64) -> f32 {
     if let Some(seek) = seek {
@@ -573,7 +583,17 @@ impl Desk {
         let x = self.track_change(ui);
         let old = self.v.bar_old.clone().filter(|_| x < 0.5);
         if x >= 1. {
-            return if t.narration.is_some() { dj::artwork(ui, a, &self.audio) } else { self.cover(ui, a, &t.art, round, Icon::Music) };
+            if t.narration.is_some() {
+                return dj::artwork(ui, a, &self.audio);
+            }
+            let art = self
+                .v
+                .ext_cover_image
+                .as_ref()
+                .filter(|(u, _)| u == &t.uri)
+                .map(|(_, set)| set.clone())
+                .unwrap_or_else(|| t.art.clone());
+            return self.cover(ui, a, &art, round, Icon::Music);
         }
         let angle = std::f32::consts::PI * if old.is_some() { x } else { 1. - x };
         let side = if old.is_some() { -self.v.bar_sign } else { self.v.bar_sign };
@@ -860,19 +880,41 @@ impl Desk {
         if speaking {
             self.v.seek = None;
         }
-        let art = sub(a, 14., if small { 10. } else { 14. }, 48., 48.);
-        self.now_cover(ui, art);
+        // The cover fills the left end of the bar, cut to its shape. Round ones and records keep their
+        // own shape, and a narrow bar has no room.
+        let round = self.extra.cover_shape == CoverShape::Circle;
+        let square = self.extra.cover_shape == CoverShape::Square;
+        let filled = !round && !square && css::active().parts.get(css::Part::PlayerCover) != 1 && (!small || w >= WIDE_COVER);
+        let (clip, mask) = (ui.clip, ui.mask);
+        let art = if filled {
+            // The rim of the glass stays free.
+            let inside = a.shrink(1.);
+            let radius = if small { self.look.radius } else { a.height() * 0.5 };
+            ui.mask = ui.painter().add_mask(inside, (radius - 1.).max(0.), false, Default::default());
+            let art = sub(inside, 0., 0., inside.height(), inside.height());
+            ui.clip = clip.intersect(art);
+            // A little larger, so that the corners of the cover itself lie outside.
+            self.now_cover(ui, art.expand(cover_radius(art.width()) * 0.3 + 1.));
+            art
+        } else {
+            let art = sub(a, 14., if small { 10. } else { 14. }, 48., 48.);
+            self.now_cover(ui, art);
+            art
+        };
+        // Where the text begins.
+        let x = if filled { a.height() + 14. } else { 74. };
         let (r, h) = hit(ui, "expand", art, tr("Expand player"));
         if let Some(t) = self.audio.now_playing.clone().filter(library::can_drag_track) {
             self.maybe_start_song_drag(ui.ctx, r.id, || vec![t]);
         }
-        let cover_corner = if self.extra.cover_shape == CoverShape::Circle {
+        let cover_corner = if round {
             Corner::Capsule
         } else {
-            Corner::from(8.)
+            Corner::from(if filled { 0. } else { cover_radius(art.width()) })
         };
         ui.painter().fill(art, cover_corner, Color::black(0.5 * h));
         ui.painter().icon(art.center(), 20., Icon::ArrowsOut, WHITE.fade(h));
+        (ui.clip, ui.mask) = (clip, mask);
         if r.clicked() && !self.v.expanded && ui.ctx.dragged::<library::DraggedSongs>().is_none() {
             self.expand_player()
         } else if r.secondary_clicked {
@@ -881,17 +923,29 @@ impl Desk {
         if small {
             let volume = (w * 0.26).clamp(108., 156.);
             let mid = w - volume - 74.;
-            self.track_line(ui, sub(a, 74., 12., mid - 138., 48.), 14.5);
+            self.track_line(ui, sub(a, x, 12., mid - x - 64., 48.), 14.5);
             self.steps(ui, vec2(a.left() + mid, a.top() + 34.));
             self.volume(ui, sub(a, w - volume - 10., 17., volume, 34.));
             if !speaking {
-                self.progress(ui, sub(a, 10., 63., w - 164., 32.));
+                let left = if filled { x } else { 10. };
+                self.progress(ui, sub(a, left, 63., w - left - 154., 32.));
             }
             self.bar_buttons(ui, a, 62.);
             return;
         }
         let (mid, mid_w) = self.bar_center(ui, a, 21., 368.);
-        self.track_line(ui, sub(a, 74., 17., mid - mid_w * 0.5 - 86., 48.), 14.5);
+        self.track_line(ui, sub(a, x, 17., mid - mid_w * 0.5 - x - 12., 48.), 14.5);
+        if let Some((badge, color)) = self.extensions.status_badge() {
+            let bw = (ui.ctx.measure(badge, 11., Weight::Semibold).x + 14.).min(120.);
+            let bx = mid - mid_w * 0.5 - bw - 12.;
+            if bx > x + 90. {
+                let br = sub(a, bx, 6., bw, 18.);
+                let c = color.unwrap_or_else(accent_color);
+                ui.painter().fill(br, Corner::Capsule, c.fade(0.22));
+                ui.painter().stroke(br, Corner::Capsule, 1., c.fade(0.55));
+                center(ui, br, badge, 11., Weight::Semibold, c.lerp(WHITE, 0.4));
+            }
+        }
         self.transport(ui, vec2(a.left() + mid, a.top() + 27.), 0.82);
         if !speaking {
             self.progress(ui, sub(a, mid - mid_w * 0.5, 43., mid_w, 32.));
@@ -1249,7 +1303,11 @@ impl Desk {
             };
             text(ui, sub(a, 4., 0., w, 36.), title, 17., Weight::Bold, WHITE)
         }
-        if icon(ui, "close", sub(a, a.width() - 34., 1., 34., 34.), Icon::Close, tr("Close panel"), false) {
+        let r = side_button(ui, "close", sub(a, a.width() - 34., 1., 34., 34.), Icon::SidebarRight, tr("Close panel"));
+        if r.hovered {
+            tooltip(ui.ctx, r.id, r.rect, tr("Close panel"))
+        }
+        if r.clicked() {
             self.v.pane = Pane::None
         }
         match pane {

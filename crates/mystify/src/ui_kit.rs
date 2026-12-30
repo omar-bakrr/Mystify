@@ -712,6 +712,18 @@ pub fn icon(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, on: bool
     icon_hover(ui, key, a, i, label, on, |ui, r| tooltip(ui.ctx, r.id, r.rect, label))
 }
 
+/// A button that opens or closes a side panel. Unlike [`icon`] it has a face of its own at rest,
+/// so it is found without the pointer.
+pub fn side_button(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str) -> Response {
+    let (r, h) = hit(ui, key, a, label);
+    let b = a.shrink(press(ui, &r) * 2.);
+    let mut p = ui.painter();
+    p.fill(b, Corner::Capsule, tone(0.14 + 0.12 * h));
+    p.stroke(b, Corner::Capsule, 1., tone(0.16 + 0.12 * h));
+    p.icon(a.center(), a.width().min(a.height()) * 0.58, i, text_color());
+    r
+}
+
 pub fn icon_hover(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, on: bool, hover: impl FnOnce(&mut Ui, &Response)) -> bool {
     let (r, h) = hit(ui, key, a, label);
     let d = press(ui, &r);
@@ -1108,12 +1120,11 @@ struct ImageEntry {
 }
 // Base RGBA surfaces, before GPU mipmaps, which add a third. Keep the memory
 // cache compact; older covers reload quickly from the on-disk cover cache.
-const ART_BUDGET: usize = 24 * 1024 * 1024;
-const MAX_ART_IMAGES: usize = 40;
+const ART_BUDGET: usize = 16 * 1024 * 1024;
+const MAX_ART_IMAGES: usize = 36;
 const MAX_PENDING_ART: usize = 32;
-/// Covers are kept no larger than this until one is shown larger. A power of two, because older
-/// GPUs round textures with mipmaps up to one: 640 pixels take as much memory as 1024.
-pub const COVER_PX: u32 = 512;
+/// Covers are kept no larger than this until one is shown larger. Smaller than 512 cuts VRAM by ~44%.
+pub const COVER_PX: u32 = 384;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum WallpaperMotion {
@@ -1390,11 +1401,13 @@ impl Art {
     pub fn trim(&mut self, ctx: &mut Context) {
         loop {
             let full = self.bytes > ART_BUDGET || self.images.len() > MAX_ART_IMAGES;
+            let len = self.images.len();
             let Some(key) = self
                 .images
                 .iter()
                 .filter(|(_, e)| {
-                    (full || e.old)
+                    let idle = len > 24 && ctx.frame.saturating_sub(e.seen) > 180;
+                    (full || e.old || idle)
                         && ctx.frame.saturating_sub(e.seen) > 1
                         && e.blur.is_none_or(|b| Some(b) != self.wall && Some(b) != self.previous)
                 })

@@ -2847,6 +2847,61 @@ async fn custom_controls() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
+async fn download_artwork() {
+    async fn check_download(w: &mut Walk, path: PathBuf, original: &[u8]) {
+        w.click("Download artwork");
+        let start = Instant::now();
+        while !std::fs::read(&path).is_ok_and(|bytes| bytes == original) {
+            assert!(start.elapsed() < Duration::from_secs(15), "missing or changed: {path:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        w.wait().await;
+    }
+
+    let original = fixture::image("fixture:water.jpg").expect("fixture cover");
+    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "flat")] {
+        let mut w = Walk::new(NORMAL).await;
+        let dir = w.out.join(format!("downloads-{tag}-{}", uuid::Uuid::new_v4()));
+        w.desk().extra.download_dir = Some(dir.to_string_lossy().into_owned());
+        w.desk().extra.artwork = ArtworkQuality::Low;
+        w.desk().extra.skin = Some(skin);
+        w.desk().look = Look::of(skin);
+        w.desk().player.send(PlayerCommand::Restore {
+            label: "Long Way Down to Water".into(), uri: "spotify:album:water".into(),
+            tracks: fixture::all_tracks().into_iter().take(10).collect(), index: 1,
+            position_ms: 74_000, volume: 0.7, played: None,
+        });
+        w.wait().await;
+        w.desk().expand_player();
+        w.wait().await;
+        let cover = w.host.ctx.access_nodes().iter()
+            .find(|n| n.label == "Play" && n.rect.width() > 80.).expect("player cover").rect;
+        w.at(cover.center());
+        w.wait().await;
+        w.at(w.find("Download artwork").unwrap());
+        w.wait().await;
+        w.save(&format!("player-{tag}"));
+        check_download(&mut w, dir.join("Vera Lund - Long Way Down to Water.jpg"), &original).await;
+        assert!(!w.desk().audio.is_playing() && w.desk().v.enlarged_art.is_none());
+        w.click("Enlarge artwork");
+        w.wait().await;
+        w.at(w.find("Download artwork").unwrap());
+        w.wait().await;
+        w.save(&format!("enlarged-{tag}"));
+        w.click("Zoom in");
+        w.wait().await;
+        check_download(&mut w, dir.join("Vera Lund - Long Way Down to Water (2).jpg"), &original).await;
+        assert!(w.desk().v.enlarged_art.as_ref().unwrap().zoom > 1.);
+        w.save(&format!("saved-{tag}"));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        w.click("Close artwork");
+        w.wait().await;
+        assert!(w.desk().v.enlarged_art.is_none());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
 async fn enlarge_artwork() {
     for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "flat")] {
         let mut w = Walk::new(SMALL).await;
@@ -2878,11 +2933,15 @@ async fn enlarge_artwork() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
-async fn theme_editor_and_updates() {
+async fn theme_editor() {
     for (skin, tag, size) in [(Skin::Glass, "glass", NORMAL), (Skin::Spotify, "flat", SMALL)] {
         let mut w = Walk::new(size).await;
-        w.desk().extra.skin = Some(skin);
-        w.desk().look = Look::of(skin);
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        // Glass only shows the editor for a previously selected custom theme.
+        if skin == Skin::Glass {
+            w.app.0.set_theme(&mut w.host.ctx, "custom");
+        }
+        w.desk().v.settings_tab = settings::SettingsTab::Appearance;
         w.go(Route::Settings).await;
         w.scroll_to("Dracula", 170.).await;
         w.save(&format!("themes-{tag}"));
@@ -2918,13 +2977,24 @@ async fn theme_editor_and_updates() {
         w.click("Reset colors");
         w.wait().await;
         assert_eq!(original, w.desk().extra.custom_colors);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
+async fn updates_from_settings_and_sidebar() {
+    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "flat")] {
+        let mut w = Walk::new(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.desk().v.settings_tab = settings::SettingsTab::System;
+        w.go(Route::Settings).await;
         w.scroll_to("Check for updates", 290.).await;
-        w.desk().updater.simulated_update = Some(false);
+        w.desk().updater.simulate_update(None);
         w.click("Check for updates");
         w.wait().await;
         assert_eq!(w.desk().updater.summary(), "No new updates");
         w.save(&format!("updates-{tag}"));
-        w.desk().updater.simulated_update = Some(true);
+        w.desk().updater.simulate_update(Some("99.0.0"));
         w.click("Check for updates");
         w.wait().await;
         assert!(w.find("Update Now").is_some());
@@ -2932,6 +3002,16 @@ async fn theme_editor_and_updates() {
         w.click("Not Now");
         w.wait().await;
         assert!(!w.desk().updater.visible());
+
+        w.desk().updater.simulate_update(Some("99.0.1"));
+        w.click("Update to 99.0.0");
+        w.wait().await;
+        assert!(w.find("Update Now").is_some());
+        assert_eq!(w.desk().updater.summary(), "Update available: Mystify 99.0.1");
+        w.save(&format!("refreshed-offer-{tag}"));
+        w.click("Not Now");
+        w.wait().await;
+        assert!(w.find("Update to 99.0.1").is_some());
     }
 }
 

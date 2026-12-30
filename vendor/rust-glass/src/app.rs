@@ -362,7 +362,11 @@ fn frame_interval(limit: Option<Duration>, paced: bool, refresh: Option<Duration
 
 /// Time between two refreshes of the display that `window` is on.
 fn refresh_interval(window: &Window) -> Option<Duration> {
-    let millihertz = window.current_monitor()?.refresh_rate_millihertz()?;
+    let millihertz = window
+        .current_monitor()
+        .and_then(|m| m.refresh_rate_millihertz())
+        .or_else(|| window.primary_monitor().and_then(|m| m.refresh_rate_millihertz()))
+        .or_else(|| window.available_monitors().filter_map(|m| m.refresh_rate_millihertz()).max())?;
     (millihertz >= 1000).then(|| Duration::from_secs_f64(1000.0 / f64::from(millihertz)))
 }
 

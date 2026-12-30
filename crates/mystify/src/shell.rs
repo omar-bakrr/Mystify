@@ -652,7 +652,10 @@ impl Desk {
             self.library_edge(ctx, shelf, edge.filter(|_| hover_t > 0.98), room);
         }
         let finder = expand < 0.5;
-        let field = rect(page.center().x - page.width().min(560.) * 0.5, top, page.width().min(560.), 44.);
+        // While the panel at the right is closed, the button that opens it keeps its corner.
+        let opener = rect(page.right() - 44., top, 44., 44.);
+        let field_w = (page.width() - 2. * (44. + gap) * (1. - pane)).min(560.);
+        let field = rect(page.center().x - field_w * 0.5, top, field_w, 44.);
         let inset = if finder { field.bottom() + 16. } else { top + GUTTER };
         if finder {
             Panel::new("finder", field).padding(4.).corner(Corner::Capsule).show(ctx, |ui| {
@@ -661,6 +664,22 @@ impl Desk {
                 self.search_box(ui, field.width() - 8., tr("Search Mystify"));
                 ui.opacity = opacity;
             });
+            if !side_open {
+                Panel::new("inspector-open", opener).padding(0.).corner(Corner::Capsule).presence(1. - pane).show(ctx, |ui| {
+                    let r = side_button(ui, "open", ui.available().shrink(4.), Icon::SidebarRight, tr("Open panel"));
+                    if r.hovered {
+                        tooltip(ui.ctx, r.id, r.rect, tr("Open panel"))
+                    }
+                    if r.clicked() {
+                        // Lyrics that already fill the page need no second place.
+                        self.v.pane = match self.v.last_pane {
+                            Pane::None => Pane::Queue,
+                            Pane::Lyrics if self.v.lyrics_open => Pane::Queue,
+                            pane => pane,
+                        }
+                    }
+                });
+            }
         }
         let bar_w = lerp(page.width().min(PLAYER), whole, wide);
         let small = bar_w < playback::COMPACT_BAR;
@@ -674,6 +693,7 @@ impl Desk {
             if finder { field } else { Rect::default() },
             if list_find { list_find_rect } else { Rect::default() },
             if auto_hide && hover_t > 0.05 { shelf } else { Rect::default() },
+            if finder && !side_open { opener } else { Rect::default() },
         ];
         let glass_lyrics = self.v.lyrics_open && expand < 0.5;
         if let (true, Some(song)) = (glass_lyrics, self.audio.now_playing.clone()) {

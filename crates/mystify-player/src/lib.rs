@@ -291,6 +291,7 @@ pub enum PlayerCommand {
     EndClips,
     SetShuffleMode(ShuffleMode),
     SetSmartCrossfade(bool),
+    SetManualCrossfade(bool),
     SetPauseOnDisconnect(bool),
     SetKeepQueue(bool),
     /// Temporary multiplier, independent of the user's saved volume.

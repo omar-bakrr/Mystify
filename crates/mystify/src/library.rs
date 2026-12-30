@@ -759,10 +759,14 @@ impl Desk {
         let library = tr("Library");
         let name = ui.ctx.measure(library, 17., Weight::Bold).x;
         text(ui, sub(b, 0., 0., name + 4., 28.), library, 17., Weight::Bold, WHITE);
-        if icon(ui, "fold", sub(b, name + 4., 0., 28., 28.), Icon::Sidebar, tr("Show covers only"), false) {
+        let r = side_button(ui, "fold", sub(b, name + 8., -2., 40., 32.), Icon::Sidebar, tr("Show covers only"));
+        if r.hovered {
+            tooltip(ui.ctx, r.id, r.rect, tr("Show covers only"))
+        }
+        if r.clicked() {
             self.fold_library(true)
         }
-        let show_grid_btn = w - name - 4. - 28. >= 128.;
+        let show_grid_btn = w - name - 48. >= 128.;
         let search_x = if show_grid_btn { w - 124. } else { w - 92. };
         if icon(ui, "search", sub(b, search_x, 0., 28., 28.), Icon::Search, tr("Search in Library"), self.v.library_search) {
             self.search_library(ui.ctx, !self.v.library_search)
@@ -837,7 +841,8 @@ impl Desk {
             self.save();
             ui.ctx.request_repaint();
         } else if r.clicked() {
-            self.updater.open_offer(ui.ctx.time);
+            self.updater.check_now();
+            ui.ctx.toast(Some(Icon::Download), tr("Checking for updates…"));
             ui.ctx.request_repaint();
         }
         58.
@@ -1400,7 +1405,7 @@ impl Desk {
             self.cover(ui, a, &i.art, i.kind == LibraryKind::Artist, item_icon(i))
         }
     }
-    /// The library folded to covers. A press on its edge opens it again.
+    /// The library folded to covers. A button at the top, or a press on its edge, opens it again.
     pub fn rail(&mut self, ui: &mut Ui, history: bool) {
         let a = ui.available();
         let mut y = 12.;
@@ -1410,6 +1415,15 @@ impl Desk {
             y += 66.;
         } else {
             y += 38.;
+            let open = sub(a, a.width() * 0.5 - 22., y, 44., 32.);
+            let r = side_button(ui, "unfold", open, Icon::Sidebar, tr("Open library"));
+            if r.hovered {
+                beside(ui, r.id, open, tr("Open library"))
+            }
+            if r.clicked() {
+                self.fold_library(false)
+            }
+            y += 40.;
         }
         let home_on = matches!(self.route, Route::Home(_));
         let home = sub(a, a.width() * 0.5 - 22., y, 44., 32.);

@@ -46,6 +46,8 @@ impl Desk {
             }
             Event::Tags(tags, last) => self.v.moods.loaded(tags, last),
             Event::Art(u, img, cached) => self.art.insert_with(ctx, u, img, cached),
+            Event::ArtworkDownloaded(Ok(name)) => ctx.toast(Some(Icon::Check), tf("Downloaded {name}", &[("name", &name)])),
+            Event::ArtworkDownloaded(Err(message)) => ctx.toast(Some(Icon::Warning), message),
             Event::Canvas(u, token, result) => self.canvas_found(ctx, &u, token, result),
             Event::Movie(u, token, size, frames) => self.canvas_decoded(ctx, &u, token, size, frames),
             Event::History(searches) => {
@@ -79,11 +81,9 @@ impl Desk {
             Event::Picked(Some(path)) => self.add_folder(path),
             Event::Picked(None) => (),
             Event::Scanned(ok) => self.scanned(ctx, ok),
-            Event::Cache(b) => {
-                self.v.cache_bytes = b;
-                if b.is_none() {
-                    ctx.toast(Some(Icon::Warning), tr("Couldn’t access the audio cache"))
-                }
+            Event::CacheBreakdown(bd) => {
+                self.v.cache_breakdown = Some(bd);
+                self.v.cache_bytes = Some(bd.total());
             }
             Event::ArtistYear(uri, year) => {
                 self.v.artist_years.insert(uri, year);
@@ -139,6 +139,29 @@ impl Desk {
             Event::PickedBackground(None) => (),
             Event::PickedTheme(Some(path)) => self.install_theme(ctx, std::path::Path::new(&path)),
             Event::PickedTheme(None) => (),
+            Event::UrlInstalled { is_theme, update_file, result } => {
+                match result {
+                    Ok((name, changed)) => {
+                        if is_theme {
+                            self.themes.scan(&themes::files::folder());
+                        } else {
+                            self.extensions.scanned = None;
+                        }
+                        let msg = if update_file.is_some() && !changed {
+                            tf("{name} is already up to date", &[("name", &name)])
+                        } else if update_file.is_some() {
+                            tf("Updated {name}", &[("name", &name)])
+                        } else {
+                            tf("Installed {name}", &[("name", &name)])
+                        };
+                        ctx.toast(Some(Icon::Check), msg);
+                    }
+                    Err(err) => {
+                        ctx.toast(Some(Icon::Warning), err);
+                    }
+                }
+                ctx.request_repaint();
+            }
             Event::ImportTooManyFiles => {
                 ctx.toast(
                     Some(Icon::Warning),
@@ -553,6 +576,15 @@ impl Desk {
         if !unasked {
             crate::crash::record_error("page", format!("{}: {error}", r.kind_label()));
         }
+        if let Route::Lyrics(ref uri) = r {
+            if self.extensions.has_lyrics_provider() {
+                if let Some(track) = self.audio.now_playing.as_ref().filter(|t| &t.uri == uri).cloned() {
+                    if self.extensions.request_lyrics(uri, &track) {
+                        return;
+                    }
+                }
+            }
+        }
         if !shown && !unasked {
             self.errors.insert(r, error);
         }
@@ -566,6 +598,8 @@ impl Desk {
         let library = matches!(r, Route::Library(_));
         let redirect = self.check_song_release_redirect(&r, &page);
         self.pages.insert(r.clone(), page);
+        self.touch_page(&r);
+        self.evict_pages();
         self.own_sections(&r);
         if library {
             // A search shows folders too, so any of them can change it.

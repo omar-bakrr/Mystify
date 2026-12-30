@@ -24,6 +24,8 @@ pub enum Route {
     Settings,
     /// Extensions gallery (`""`) or a single extension's detail page (`"<file>"`).
     Extensions(String),
+    /// A custom native page registered by an extension via `Mystify.pages`.
+    CustomPage(String),
     Profile,
     Lyrics(String),
     User(String),
@@ -48,7 +50,7 @@ impl Route {
     }
     /// Whether it shows a [`Page`] that has to be loaded. The others draw what the app knows.
     pub fn loads(&self) -> bool {
-        !matches!(self, Self::Settings | Self::Listening | Self::Discover | Self::Extensions(_) | Self::LikedBy(_))
+        !matches!(self, Self::Settings | Self::Listening | Self::Discover | Self::Extensions(_) | Self::CustomPage(_) | Self::LikedBy(_))
     }
     pub fn uri(&self) -> &str {
         match self {
@@ -92,6 +94,7 @@ impl Route {
             Self::Discover => "Discover",
             Self::Settings => "Settings",
             Self::Extensions(_) => "Extensions",
+            Self::CustomPage(_) => "CustomPage",
             Self::Profile => "Profile",
             Self::Lyrics(_) => "Lyrics",
             Self::User(_) => "User",
@@ -406,9 +409,10 @@ pub enum ExtensionsView {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FpsLimit {
-    #[default]
     Fps60,
     Fps90,
+    /// As often as the display refreshes.
+    #[default]
     #[serde(alias = "Monitor")]
     Adaptive,
 }
@@ -617,11 +621,7 @@ impl Extras {
     }
 
     pub fn frame_limit(&self) -> FpsLimit {
-        self.fps_limit.unwrap_or(if self.graphics != Graphics::Maximum {
-            FpsLimit::Fps60
-        } else {
-            FpsLimit::Adaptive
-        })
+        self.fps_limit.unwrap_or_default()
     }
 
     pub const MAX_TRACK_OFFSET_MS: i32 = 30_000;
@@ -1117,6 +1117,7 @@ pub enum CoverShape {
     #[default]
     Rounded,
     Circle,
+    Square,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1176,9 +1177,10 @@ impl AnimatedCoverQuality {
 }
 
 impl CoverShape {
-    pub const ALL: [(Self, &'static str); 2] = [
+    pub const ALL: [(Self, &'static str); 3] = [
         (Self::Circle, "Circle"),
         (Self::Rounded, "Rounded"),
+        (Self::Square, "Square"),
     ];
 }
 
@@ -1230,6 +1232,9 @@ pub struct Extras {
     pub crossfade: bool,
     /// 0 is the usual length, see [`Extras::crossfade_secs`].
     pub crossfade_length: u8,
+    /// Also crossfade when manually skipping or picking another song.
+    #[serde(default)]
+    pub manual_crossfade: bool,
     pub canvas: bool,
     pub animated_cover: bool,
     #[serde(default)]
@@ -1278,7 +1283,7 @@ pub struct Extras {
     /// Color palette of the Full-Screen audio visualizer.
     #[serde(default)]
     pub visualizer_color: VisualizerColor,
-    /// Cover shape in the bottom playback bar (Rounded or Circle).
+    /// Cover shape in the bottom playback bar (Rounded, Circle, or Square).
     #[serde(default)]
     pub cover_shape: CoverShape,
     /// Legacy zoom in tens of percentage points relative to 100%.
@@ -1291,6 +1296,10 @@ pub struct Extras {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fps_limit: Option<FpsLimit>,
     pub close_behavior: CloseBehavior,
+    /// macOS: only the note in the menu bar, without the song.
+    pub hide_menu_song: bool,
+    /// macOS: the song and its controls around the notch.
+    pub notch: bool,
     /// One-time migration so existing installs switch from the legacy tray default to Quit.
     #[serde(default)]
     pub close_behavior_v2: bool,
@@ -1303,6 +1312,9 @@ pub struct Extras {
     /// The window is glass over the desktop.
     #[serde(default)]
     pub desktop: desktop::Preferences,
+    /// Optional disk budget (in MB) for cached remote cover art.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_cache_limit_mb: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_bounds: Option<WindowBounds>,
     /// Preferred monitor identifier at startup (`None` = remember last window position).
@@ -1330,6 +1342,18 @@ pub struct Extras {
     pub no_connect: bool,
     /// Spotify is not told what is played here.
     pub no_history: bool,
+    /// Optional built-in Discord Rich Presence over local IPC (off by default).
+    #[serde(default)]
+    pub discord_rpc: bool,
+    /// Discord Application ID used for local Rich Presence.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub discord_app_id: String,
+    /// Selected color scheme per theme ID (`/* @scheme Name */`).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub theme_schemes: HashMap<String, String>,
+    /// Declarative `@setting` overrides per theme ID.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub theme_settings: HashMap<String, HashMap<String, String>>,
     pub custom_css: bool,
     pub skip_dj_speech: bool,
     #[serde(default)]
@@ -1463,6 +1487,7 @@ impl Extras {
             gapless: !self.no_gapless,
             crossfade_ms: if self.crossfade { u64::from(self.crossfade_secs()) * 1000 } else { 0 },
         });
+        player.send(PlayerCommand::SetManualCrossfade(self.manual_crossfade));
     }
     pub fn toggle_mute(&mut self, current: f32) -> f32 {
         if current > 0.0 {
@@ -1482,6 +1507,23 @@ impl Extras {
         self.history.truncate(10)
     }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CacheBreakdown {
+    pub audio: u64,
+    pub downloads: u64,
+    pub covers: u64,
+    pub pages: u64,
+    pub history: u64,
+}
+
+impl CacheBreakdown {
+    pub fn total(&self) -> u64 {
+        self.audio
+            .saturating_add(self.covers)
+            .saturating_add(self.pages)
+    }
+}
+
 pub type Pages = HashMap<Route, Arc<Page>>;
 /// A horizontal shelf being dragged with the mouse.
 #[derive(Clone, Debug)]
@@ -1730,7 +1772,7 @@ pub struct View {
     pub home_dir: f32,
     pub home_at: f64,
     /// Glass that floats over the page: the player, search, playlist find bar, and hover sidebar.
-    pub floating: [Rect; 4],
+    pub floating: [Rect; 5],
     /// How far the page is scrolled.
     pub page_scroll: f32,
     /// Horizontal shelf being dragged, and the momentum after letting go.
@@ -1823,6 +1865,10 @@ pub struct View {
     pub last_playback_gen: u64,
     pub telemetry: crate::debug_info::Telemetry,
     pub cache_bytes: Option<u64>,
+    pub cache_breakdown: Option<CacheBreakdown>,
+    pub ext_install_url: String,
+    pub theme_install_url: String,
+    pub ext_cover_image: Option<(String, ImageSet)>,
     /// When the cache was last measured for Settings, in `Context::time`.
     pub cache_at: f64,
     pub scanning: bool,
@@ -2423,9 +2469,9 @@ mod tests {
         );
     }
     #[test]
-    fn frame_rate_limit_follows_preset_unless_saved() {
+    fn frame_rate_limit_follows_the_display_unless_saved() {
         let extras: Extras = serde_json::from_str("{}").unwrap();
-        assert_eq!(extras.frame_limit(), FpsLimit::Fps60);
+        assert_eq!(extras.frame_limit(), FpsLimit::Adaptive);
         for limit in [FpsLimit::Adaptive, FpsLimit::Fps90, FpsLimit::Fps60] {
             let saved = serde_json::json!({ "fps_limit": limit });
             let mut prefs: Extras = serde_json::from_value(saved).unwrap();

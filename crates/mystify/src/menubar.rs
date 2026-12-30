@@ -2,9 +2,9 @@
 use super::*;
 use crate::i18n::tr;
 use objc2::rc::Retained;
-use objc2::runtime::{Bool, Sel};
+use objc2::runtime::{AnyObject, Bool, Sel};
 use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem, NSPasteboard, NSPasteboardTypeString};
+use objc2_app_kit::{NSApplication, NSButton, NSEventModifierFlags, NSMenu, NSMenuItem, NSPasteboard, NSPasteboardTypeString};
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
 use rust_glass::input::Modifiers;
 use std::cell::OnceCell;
@@ -99,8 +99,8 @@ fn state() -> State {
     STATE.lock().ok().and_then(|s| *s).unwrap_or_default()
 }
 
-fn command(item: &NSMenuItem) -> Option<Command> {
-    ALL.get(usize::try_from(item.tag() - TAG).ok()?).copied()
+fn command(tag: isize) -> Option<Command> {
+    ALL.get(usize::try_from(tag - TAG).ok()?).copied()
 }
 
 define_class!(
@@ -112,15 +112,17 @@ define_class!(
 
     impl Target {
         #[unsafe(method(mystifyCommand:))]
-        fn run(&self, item: &NSMenuItem) {
-            if let (Some(c), Ok(mut queue)) = (command(item), QUEUE.lock()) {
+        fn run(&self, sender: &AnyObject) {
+            // Items and buttons both have a tag.
+            let tag: isize = unsafe { msg_send![sender, tag] };
+            if let (Some(c), Ok(mut queue)) = (command(tag), QUEUE.lock()) {
                 queue.push(c);
             }
             tray::wake();
         }
         #[unsafe(method(validateMenuItem:))]
         fn validate(&self, item: &NSMenuItem) -> Bool {
-            let Some(c) = command(item) else {
+            let Some(c) = command(item.tag()) else {
                 return Bool::YES;
             };
             let state = state();
@@ -156,6 +158,15 @@ fn item(mtm: MainThreadMarker, c: Command, title: &str, key: &str) -> Retained<N
         i.setAction(Some(sel!(mystifyCommand:)));
     }
     i
+}
+
+/// Lets a button outside the menus carry out `c`.
+pub fn connect(mtm: MainThreadMarker, button: &NSButton, c: Command) {
+    button.setTag(TAG + c as isize);
+    unsafe {
+        button.setTarget(Some(&target(mtm)));
+        button.setAction(Some(sel!(mystifyCommand:)));
+    }
 }
 
 /// An item the window answers itself.

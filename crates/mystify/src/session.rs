@@ -393,6 +393,13 @@ impl PreloadedDesk {
         );
         let account = s.username().unwrap_or_default();
         let (tx, rx) = mpsc::channel();
+        let cover_limit_bytes = extra
+            .cover_cache_limit_mb
+            .unwrap_or(256)
+            .clamp(32, 2048)
+            * 1024
+            * 1024;
+        cover_cache::set_budget(cover_limit_bytes);
         let cache_limit_bytes = prefs.audio_cache_limit_mb.clamp(64, 16384) * 1024 * 1024;
         let cache = AudioCache::new(AudioCache::default_dir().dir(), cache_limit_bytes)
             .with_sibling_dirs(vec![cover_cache::dir(), page_cache::root()]);
@@ -437,7 +444,7 @@ impl PreloadedDesk {
             tokio::spawn(async move {
                 // Keep startup disk I/O clear for frame 1, covers, and initial page loads.
                 tokio::time::sleep(Duration::from_secs(2)).await;
-                bg_jobs.apply_cache_limit(cache_limit_bytes);
+                bg_jobs.apply_cache_limits(cache_limit_bytes, cover_limit_bytes);
                 let _ = tokio::task::spawn_blocking(move || {
                     if !bg_downloads.playlists.is_empty() && bg_downloads.prune_missing(&bg_cache) {
                         let _ = bg_downloads.save_default();
@@ -565,6 +572,7 @@ impl Desk {
             friends_loaded_at: None,
             history_log: p.history_log,
             connect: p.connect,
+            discord: discord::DiscordRpc::default(),
             media: None,
             extensions: Default::default(),
             themes: p.themes,
@@ -586,6 +594,8 @@ impl Desk {
                 }
                 pages
             },
+            page_touched: HashMap::new(),
+            page_touch_seq: 0,
             loading: p.loading,
             errors: HashMap::new(),
             serial: p.serial,
@@ -794,6 +804,7 @@ impl Desk {
         }
         self.save();
         self.extensions.close();
+        self.discord.close();
         self.history_log.close();
         self.connect.close();
         self.player.stop();
@@ -929,6 +940,46 @@ impl Desk {
             self.v.pane = Pane::None
         }
     }
+    pub fn touch_page(&mut self, r: &Route) {
+        self.page_touch_seq = self.page_touch_seq.wrapping_add(1);
+        self.page_touched.insert(r.clone(), self.page_touch_seq);
+    }
+
+fn evict_page_map(
+    pages: &mut HashMap<Route, Arc<Page>>,
+    touched: &mut HashMap<Route, u64>,
+    current: &Route,
+    ctx_uri: &str,
+) {
+    const MAX_MEMORY_PAGES: usize = 14;
+    if pages.len() <= MAX_MEMORY_PAGES {
+        return;
+    }
+    let is_pinned = |r: &Route| {
+        r == current
+            || matches!(r, Route::Home(f) if f.is_empty())
+            || matches!(r, Route::Library(f) if f.is_empty())
+            || *r == Route::Profile
+            || r.uri() == LIKED
+            || (!ctx_uri.is_empty() && r.uri() == ctx_uri)
+    };
+    let mut candidates: Vec<(u64, Route)> = pages
+        .keys()
+        .filter(|r| !is_pinned(r))
+        .map(|r| (touched.get(r).copied().unwrap_or(0), r.clone()))
+        .collect();
+    candidates.sort_by_key(|(seq, _)| *seq);
+    let to_remove = pages.len().saturating_sub(MAX_MEMORY_PAGES);
+    for (_, route) in candidates.into_iter().take(to_remove) {
+        pages.remove(&route);
+        touched.remove(&route);
+    }
+}
+
+    pub fn evict_pages(&mut self) {
+        Self::evict_page_map(&mut self.pages, &mut self.page_touched, &self.route, &self.audio.context_uri);
+    }
+
     pub fn switch(&mut self, r: Route) {
         self.v.menu = None;
         self.v.strip_drag = None;
@@ -1003,7 +1054,12 @@ impl Desk {
             self.jobs.cache(false)
         }
         self.ensure(&r);
+        self.touch_page(&r);
         self.route = r;
+        if self.route == Route::Listening {
+            self.v.listening.ensure_loaded();
+        }
+        self.evict_pages();
         if matches!(self.route, Route::LikedBy(_)) {
             self.refresh_playlist_if_stale(&Route::item(LIKED));
         } else if is_refreshable_playlist(&self.route) {
@@ -2214,6 +2270,9 @@ impl Desk {
         self.track_transition(ctx, &display);
         self.audio = self.apply_upnp_display(&display);
         self.tick_listening();
+        if !cfg!(any(test, feature = "lab")) {
+            self.discord.sync(self.extra.discord_rpc, &self.extra.discord_app_id, &self.audio);
+        }
         self.tick_output_profile();
         self.tick_everyday(ctx);
         self.discover_tick(ctx);
@@ -2547,5 +2606,38 @@ mod tests {
         assert_eq!(track.artist_names, "Custom Artist");
         assert_eq!(track.album.as_ref().map(|a| a.name.as_str()), Some("Discovery"));
         assert_eq!(track.duration_ms, 320_000);
+    }
+
+    #[test]
+    fn evict_pages_keeps_pinned_routes_and_caps_total() {
+        use crate::{HashMap, Page, Route, Arc, LIKED};
+        let mut pages: HashMap<Route, Arc<Page>> = HashMap::new();
+        let mut touched: HashMap<Route, u64> = HashMap::new();
+        for route in [
+            Route::home(),
+            Route::library(),
+            Route::Profile,
+            Route::item(LIKED),
+        ] {
+            pages.insert(route.clone(), Arc::new(Page::Files(Vec::new())));
+            touched.insert(route, 1);
+        }
+        let current = Route::item("spotify:album:current");
+        pages.insert(current.clone(), Arc::new(Page::Files(Vec::new())));
+        touched.insert(current.clone(), 2);
+        for i in 0..20 {
+            let r = Route::item(&format!("spotify:album:{i}"));
+            pages.insert(r.clone(), Arc::new(Page::Files(Vec::new())));
+            touched.insert(r, 10 + i);
+        }
+        super::Desk::evict_page_map(&mut pages, &mut touched, &current, "spotify:playlist:playing");
+        assert_eq!(pages.len(), 14);
+        assert!(pages.contains_key(&Route::home()));
+        assert!(pages.contains_key(&Route::library()));
+        assert!(pages.contains_key(&Route::Profile));
+        assert!(pages.contains_key(&Route::item(LIKED)));
+        assert!(pages.contains_key(&current));
+        assert!(!pages.contains_key(&Route::item("spotify:album:0")));
+        assert!(pages.contains_key(&Route::item("spotify:album:19")));
     }
 }
