@@ -249,14 +249,15 @@ if idx != self.last || self.tex.is_none() {
 if let Some(id) = self.tex {
     let mut p = ui.painter();
     let r = radius.max(0.);
-    if r <= 0.5 {
+    f r <= 0.5 {
         p.video_nv12(a, id, fw, fh);
-    } else {
-        let mask = p.add_mask(a, r, false, Default::default());
-        p.with_mask(mask, |p| p.video_nv12(a, id, fw, fh));
+        } else {
+            let mask = p.add_mask(a, r, false, Default::default());
+            p.with_mask(mask, |p| p.video_nv12(a, id, fw, fh));
+            }
+        }
     }
-}
-}
+    }
 fn displayed_progress_step(position_ms: u64, duration_ms: u64, seek: Option<f32>, step_ms: u64) -> f32 {
     if let Some(seek) = seek {
         return seek.clamp(0., 1.);
