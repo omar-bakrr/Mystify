@@ -1178,8 +1178,11 @@ impl Desk {
                 let current_uri = self.audio.now_playing.as_ref().map(|t| t.uri.clone()).unwrap_or_default();
                 match url.map(|u| u.trim().to_owned()).filter(|u| !u.is_empty()) {
                     None => {
-                        if let Some(ctx) = ctx {
+                        // Only drop a video an extension set, never a Canvas.
+                        if let Some(ctx) = ctx.filter(|_| self.movie.external) {
                             self.movie.release_video(ctx);
+                            self.movie.external = false;
+                            self.movie.available = None;
                         }
                     }
                     Some(_) if !allowed_net => {
@@ -1188,6 +1191,10 @@ impl Desk {
                     Some(u) if u.starts_with("https://") && !current_uri.is_empty() => {
                         self.movie.uri = current_uri.clone();
                         self.movie.available = Some(true);
+                        self.movie.external = true;
+                        if let Some(task) = self.movie.meta_task.take() {
+                            task.abort();
+                        }
                         let token = self.movie.next_token();
                         self.movie.task = Some(self.jobs.ext_cover_video(current_uri, u, token));
                     }

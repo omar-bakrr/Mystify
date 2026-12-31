@@ -1,7 +1,7 @@
 name: My build
 on:
   push:
-    branches: [my-build]
+    branches: [my-build, animated-cover]
 jobs:
   build:
     runs-on: windows-latest

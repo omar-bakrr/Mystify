@@ -2417,6 +2417,9 @@ fn evict_page_map(
                 self.movie.available = Some(false);
             }
         }
+        if self.movie.external {
+            return;
+        }
         let can_canvas =
             cfg!(windows) && uri.starts_with("spotify:track:") && !ctx.software_renderer();
         let panel = (self.v.pane == Pane::Details || self.v.expanded)

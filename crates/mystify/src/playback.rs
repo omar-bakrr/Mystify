@@ -120,6 +120,8 @@ pub struct Movie {
     pub start: f64,
     pub last_visible: f64,
     pub token: u64,
+    /// An extension supplied the cover video, so Canvas and the built-in cover leave it alone.
+    pub external: bool,
     pub meta_retry_at: f64,
     pub meta_failures: u32,
     pub video_retry_at: f64,

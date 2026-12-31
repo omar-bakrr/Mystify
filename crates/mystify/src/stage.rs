@@ -825,9 +825,9 @@ impl Desk {
     pub fn now_art(&mut self, ui: &mut Ui, a: Rect) {
         let has_movie = !self.movie.frames.is_empty()
             && self.audio.now_playing.as_ref().is_some_and(|t| t.uri == self.movie.uri);
-        let video = has_movie && (self.extra.canvas || self.extra.animated_cover);
+        let video = has_movie && (self.movie.external || self.extra.canvas || self.extra.animated_cover);
         if video {
-            let use_anim_rect = !self.extra.canvas && self.extra.animated_cover;
+            let use_anim_rect = self.movie.frame_w == self.movie.frame_h;
             let clip = if use_anim_rect {
                 // Keep 1:1 aspect ratio (letterboxed inside `a` when `a` isn't square).
                 let side = a.width().min(a.height());
@@ -862,7 +862,7 @@ impl Desk {
             .now_playing
             .as_ref()
             .filter(|t| t.narration.is_none() && !t.art.sources.is_empty())
-            .filter(|t| !((self.extra.canvas || self.extra.animated_cover) && !self.movie.frames.is_empty() && t.uri == self.movie.uri))
+            .filter(|t| !((self.movie.external || self.extra.canvas || self.extra.animated_cover) && !self.movie.frames.is_empty() && t.uri == self.movie.uri))
             .map(|t| t.art.clone());
         let side = ((a.width() - 26.) * 0.5).min(36.);
         let zoom_rect = sub(a, a.width() - side - 10., 10., side, side);
@@ -994,7 +994,7 @@ impl Desk {
             self.now_art(ui, a);
             let can_zoom = song.narration.is_none()
                 && !song.art.sources.is_empty()
-                && !((self.extra.canvas || self.extra.animated_cover) && !self.movie.frames.is_empty() && song.uri == self.movie.uri);
+                && !((self.movie.external || self.extra.canvas || self.extra.animated_cover) && !self.movie.frames.is_empty() && song.uri == self.movie.uri);
             let zoom_rect = sub(a, (a.width() - 42.).max(4.), 8., 34., 34.);
             let over_zoom = can_zoom && ui.ctx.input.pointer.is_some_and(|p| zoom_rect.contains(p));
             let cover_tip = song
