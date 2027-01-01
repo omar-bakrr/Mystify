@@ -2,6 +2,7 @@
 mod artist_modal;
 #[cfg(windows)]
 mod autostart;
+mod warp;
 mod casting;
 mod upnp_cast;
 mod chrome;

@@ -972,10 +972,11 @@ pub enum BackgroundMotionStyle {
     #[default]
     Classic,
     Fluid,
+    Warp,
 }
 
 impl BackgroundMotionStyle {
-    pub const ALL: [(Self, &str); 2] = [(Self::Classic, "Classic"), (Self::Fluid, "Fluid")];
+    pub const ALL: [(Self, &str); 3] = [(Self::Classic, "Classic"), (Self::Fluid, "Fluid"), (Self::Warp, "Warp")];
 }
 
 

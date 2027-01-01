@@ -60,7 +60,7 @@ Everything you expect from a daily music player lives in one native window: your
 
 ### Layouts, Liquid Glass & Themes
 
-Switch freely between **Liquid Glass** (frosted translucent surfaces, subtle moving album backgrounds, and optional **Desktop behind the glass** translucency) and the flat **Mystify** layout. In **Settings → Appearance**, you can tune **Glass blur** and **Glass opacity** sliders natively, turn on **Dynamic accent from cover art** so controls match the album playing, schedule automatic day/night themes, or browse built-in looks in the **Theme Gallery** (including light and dark presets).
+Switch freely between **Liquid Glass** (frosted translucent surfaces, moving album backgrounds (including **Warp**, a liquid flow of the cover's own colors that follows animated covers), and optional **Desktop behind the glass** translucency) and the flat **Mystify** layout. In **Settings → Appearance**, you can tune **Glass blur** and **Glass opacity** sliders natively, turn on **Dynamic accent from cover art** so controls match the album playing, schedule automatic day/night themes, or browse built-in looks in the **Theme Gallery** (including light and dark presets).
 
 <table>
   <tr>

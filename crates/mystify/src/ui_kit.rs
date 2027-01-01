@@ -1119,6 +1119,8 @@ struct ImageEntry {
     aspect: f32,
     blur: Option<ImageId>,
     light: f32,
+    /// The colors of the backdrop, for the Warp background.
+    wash: Option<crate::warp::Wash>,
     /// Loaded for another artwork quality, and not asked for since.
     old: bool,
 }
@@ -1186,7 +1188,7 @@ impl Drift {
                     self.phase = ((self.elapsed * WALL_FPS).floor() / WALL_FPS) as f32;
                     ctx.request_repaint_after(Duration::from_secs_f64(1. / WALL_FPS));
                 }
-                BackgroundMotionStyle::Fluid => {
+                BackgroundMotionStyle::Fluid | BackgroundMotionStyle::Warp => {
                     self.phase = ((self.elapsed * 30.).floor() / 30.) as f32;
                     ctx.request_repaint_after(Duration::from_secs_f64(1. / 30.));
                 }
@@ -1203,7 +1205,7 @@ impl Drift {
             BackgroundMotionStyle::Classic => {
                 vec2((self.phase * (0.21 + n * 0.05) + n * 2.1).sin(), (self.phase * (0.17 + n * 0.04) + n * 1.3).cos())
             }
-            BackgroundMotionStyle::Fluid => {
+            BackgroundMotionStyle::Fluid | BackgroundMotionStyle::Warp => {
                 let speed = 0.14 + n * 0.03;
                 vec2((self.phase * speed + n * 1.57).sin(), (self.phase * (speed * 0.85) + n * 2.35).cos())
             }
@@ -1222,7 +1224,7 @@ impl Drift {
                     size,
                 )
             }
-            BackgroundMotionStyle::Fluid => {
+            BackgroundMotionStyle::Fluid | BackgroundMotionStyle::Warp => {
                 let breath = 0.08 + 0.03 * (1. - (self.phase * 0.25).cos());
                 let size = WALL_UV.size() * (1. - breath * self.shown);
                 let at = self.wander(0.5);
@@ -1257,7 +1259,7 @@ impl Drift {
                     p.image(Rect::from_center_size(mid, vec2(s.width() * 0.95, s.height() * 1.15)), 0., glow, UV, c);
                 }
             }
-            BackgroundMotionStyle::Fluid => {
+            BackgroundMotionStyle::Fluid | BackgroundMotionStyle::Warp => {
                 let base_sat = sat.clamp(0.45, 0.88);
                 let base_val = val.clamp(0.55, 0.92);
                 let orbs = [
@@ -1294,6 +1296,9 @@ pub struct Art {
     since: f64,
     drift: Drift,
     has_old: bool,
+    warp: crate::warp::Warp,
+    /// The colors of the animated cover on screen, which the Warp background follows.
+    pub live: Option<crate::warp::Wash>,
 }
 fn url_hash(url: &str) -> u64 {
     let mut hash = 0xcbf29ce484222325u64;
@@ -1423,6 +1428,7 @@ impl Art {
                 ctx.remove_image(blur);
             }
         }
+        self.warp.release(ctx);
         *self = Self::default();
     }
     pub fn trim(&mut self, ctx: &mut Context) {
@@ -1536,6 +1542,7 @@ impl Art {
         } else {
             ctx.time
         };
+        let wash = if flat { None } else { crate::warp::from_rgba(&backdrop) };
         let (blur, light) = if flat {
             (None, 0.)
         } else {
@@ -1555,6 +1562,7 @@ impl Art {
                 seen: ctx.frame,
                 aspect: w as f32 / h as f32,
                 light,
+                wash,
                 old: false,
             },
         );
@@ -1658,9 +1666,21 @@ impl Art {
         let motion = if own == Some(0) { WallpaperMotion::Off } else { motion };
         self.drift.step(ctx, motion, own.unwrap_or(color), style);
         let s = ctx.screen;
+        let live = self.live.take();
+        let warped = if style == BackgroundMotionStyle::Warp && motion != WallpaperMotion::Off && self.wall.is_some() {
+            let moving = motion == WallpaperMotion::Playing && playback_motion(ctx);
+            let time = self.drift.phase;
+            let cover = || self.images.values().find(|e| e.blur == self.wall).and_then(|e| e.wash.as_ref());
+            live.as_ref().or_else(cover).and_then(|colors| self.warp.update(ctx, colors, time, moving))
+        } else {
+            self.warp.release(ctx);
+            None
+        };
         let mut p = ctx.background();
         let uv = self.drift.crop();
-        if wall_alpha > 0.001 {
+        if let Some(id) = warped {
+            p.image(s, 0., id, UV, Color::white(wall_alpha));
+        } else if wall_alpha > 0.001 {
             if let Some(old) = self.previous {
                 p.image(
                     s,
@@ -1680,7 +1700,9 @@ impl Art {
                 )
             }
         }
-        self.drift.paint(&mut p, s, g, stage && own.is_none());
+        if warped.is_none() {
+            self.drift.paint(&mut p, s, g, stage && own.is_none());
+        }
         if wall_alpha > 0.001 {
             if self.wall.is_some() || self.previous.is_some() {
                 let ov = theme.bg_overlay_opacity.unwrap_or(1.);
@@ -1699,7 +1721,10 @@ impl Art {
                 );
                 drop(p);
                 // Bright covers get a second veil, as strong as grey text needs, that moves with the crossfade.
-                let bright = self.images.values().filter(|e| e.blur == self.wall).map(|e| e.light).fold(0., f32::max);
+                let bright = match warped {
+                    Some(_) => self.warp.light,
+                    None => self.images.values().filter(|e| e.blur == self.wall).map(|e| e.light).fold(0., f32::max),
+                };
                 let bright = ctx.animate(Id::new("wall-light"), bright, Tuning::SMOOTH);
                 let veil = |kept: f32| {
                     shade

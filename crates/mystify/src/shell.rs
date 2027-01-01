@@ -410,6 +410,9 @@ impl Desk {
         } else {
             WallpaperMotion::Paused
         };
+        if moving && self.extra.moving_background_style == BackgroundMotionStyle::Warp {
+            self.art.live = song.and_then(|t| self.movie.wash(&t.uri));
+        }
         self.art.wallpaper(
             ctx,
             wall.filter(|_| !self.extra.plain),

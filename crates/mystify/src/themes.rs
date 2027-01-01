@@ -390,6 +390,7 @@ impl Desk {
                     match self.extra.moving_background_style {
                         BackgroundMotionStyle::Classic => tr("Subtle low-FPS drift and gentle color glow."),
                         BackgroundMotionStyle::Fluid => tr("Smooth 30 FPS fluid color orbs inspired by animated album art."),
+                        BackgroundMotionStyle::Warp => tr("Liquid motion made from the cover's own colors. Changes with animated covers. Uses a little more CPU."),
                     },
                 );
             }

@@ -144,6 +144,11 @@ impl Movie {
         *self = Self::default();
         self.token = token;
     }
+    /// The colors of the frame on screen, if an extension's animated cover plays for `uri`.
+    pub fn wash(&self, uri: &str) -> Option<crate::warp::Wash> {
+        let frame = self.frames.get(self.last).filter(|_| self.external && self.uri == uri)?;
+        crate::warp::from_nv12(frame, self.frame_w as usize, self.frame_h as usize)
+    }
     pub fn release_video(&mut self, ctx: &mut Context) {
         if let Some(t) = self.task.take() {
             t.abort()
