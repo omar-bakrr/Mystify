@@ -4,10 +4,10 @@ use rust_glass::{Context, ImageId};
 use std::sync::Arc;
 
 /// Colors along each side of the source. Fewer make it softer.
-const SRC: usize = 16;
+const SRC: usize = 8;
 const W: usize = 128;
 const H: usize = 72;
-const SATURATION: f32 = 1.4;
+const SATURATION: f32 = 1.5;
 /// Seconds in which a new cover or video frame mostly takes over.
 const EASE: f64 = 0.25;
 
@@ -93,10 +93,25 @@ fn render(src: &Wash, time: f32) -> (Vec<u8>, f32) {
     for py in 0..H {
         for px in 0..W {
             let (u, v) = (px as f32 / (W - 1) as f32, py as f32 / (H - 1) as f32);
-            // Two layers: wide slow folds, and smaller ones on top of them.
-            let du = 0.32 * noise(u * 2.1 + t, v * 2.1 - t * 0.7) + 0.13 * noise(u * 4.3 - t * 1.3, v * 4.3 + t);
-            let dv = 0.32 * noise(u * 2.1 - t * 0.8 + 17., v * 2.1 + t * 0.6) + 0.13 * noise(u * 4.3 + t, v * 4.3 - t * 1.2 + 31.);
-            let rgb = sample(src, u + du, v + dv);
+            let (x, y) = ((u - 0.5) * 1.78, v - 0.5);
+            // Long folds bend the whole picture before the layers are read.
+            let wx = x + 0.3 * noise(x * 1.1 + t, y * 1.3 - t * 0.6);
+            let wy = y + 0.3 * noise(x * 1.1 - t * 0.7 + 17., y * 1.3 + t * 0.5);
+            // Three turning copies of the colors, each taking over in its own patches.
+            let mut rgb = [0.; 3];
+            let mut total = 0.;
+            for (k, (turn, zoom)) in [(0.9f32, 0.4f32), (-1.3, 0.52), (1.7, 0.68)].into_iter().enumerate() {
+                let (sin, cos) = (t * turn + k as f32 * 2.1).sin_cos();
+                let mirror = |a: f32| 1. - (a.rem_euclid(2.) - 1.).abs();
+                let c = sample(src, mirror((wx * cos - wy * sin) * zoom + 0.5), mirror((wx * sin + wy * cos) * zoom + 0.5));
+                let k = k as f32;
+                let weight = (0.55 + 0.45 * noise(wx * 1.2 + k * 11. + t * 0.8, wy * 1.2 - k * 7. - t * 0.5)).max(0.02).powi(2);
+                for i in 0..3 {
+                    rgb[i] += c[i] * weight;
+                }
+                total += weight;
+            }
+            let rgb = rgb.map(|c| c / total);
             let gray = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
             let shade = 1. - 0.3 * ((u - 0.5).powi(2) + (v - 0.5).powi(2));
             let [r, g, b] = rgb.map(|c| ((gray + (c - gray) * SATURATION) * shade).clamp(0., 255.) as u8);
