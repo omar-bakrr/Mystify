@@ -57,6 +57,7 @@ const { theme, Player, settings } = Mystify;
 
 settings.define([
     { id: "jump", type: "toggle", label: "Neon color jumps while playing", default: true },
+    { id: "glitch", type: "toggle", label: "Glitching", default: true },
 ]);
 
 const neon = [
@@ -67,10 +68,14 @@ const neon = [
 let step = 0;
 let playing = Boolean(Player.data && !Player.data.isPaused);
 
+// `set` replaces everything set before, so both settings go into one call.
 function paint() {
-    if (!settings.get("jump")) return theme.reset();
-    const look = neon[step % neon.length];
-    theme.set({ ...look, playBg: look.accent });
+    const look = settings.get("jump") ? neon[step % neon.length] : {};
+    theme.set({
+        ...look,
+        ...(look.accent && { playBg: look.accent }),
+        backdrop: settings.get("glitch") ? "glitch" : "moving",
+    });
 }
 
 Player.addEventListener("onplaypause", (event) => {
