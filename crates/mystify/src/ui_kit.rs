@@ -1297,6 +1297,8 @@ pub struct Art {
     drift: Drift,
     has_old: bool,
     warp: crate::warp::Warp,
+    /// The listener's darkness for the Warp background, from 0 to 1.
+    pub warp_shade: f32,
     pub glitch: crate::glitch::Glitch,
     /// The colors of the animated cover on screen, which the Warp background follows.
     pub live: Option<crate::warp::Wash>,
@@ -1707,7 +1709,7 @@ impl Art {
         }
         if wall_alpha > 0.001 {
             if self.wall.is_some() || self.previous.is_some() {
-                let ov = theme.bg_overlay_opacity.unwrap_or(1.);
+                let ov = theme.bg_overlay_opacity.unwrap_or(1.) * if warped.is_some() { self.warp_shade } else { 1. };
                 let shade = if stage { Color::BLACK } else { Color::hex(0x080714) };
                 // Dark text needs a light veil.
                 if let Some(paper) = theme.bg_top.filter(|_| css::backdrop() && css::light()) {

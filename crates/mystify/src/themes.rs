@@ -362,13 +362,18 @@ impl Desk {
                 ui.ctx.request_repaint();
             }
         }
-        if !css::spotify() && self.extra.graphics != Graphics::Off && !self.has_background() {
-            if self.setting_switch(ui, tr("Moving background"), self.extra.moving_background) {
-                self.extra.moving_background ^= true;
-                self.save()
+        // The Mystify layout leaves the motion to the theme, but the style and its darkness stay yours.
+        let theme_moves = css::backdrop() && css::active().parts.get(css::Part::Backdrop) >= 2;
+        let own_moves = !css::spotify() && !self.has_background();
+        if self.extra.graphics != Graphics::Off && (own_moves || theme_moves) {
+            if own_moves {
+                if self.setting_switch(ui, tr("Moving background"), self.extra.moving_background) {
+                    self.extra.moving_background ^= true;
+                    self.save()
+                }
+                settings::setting_hint(ui, tr("The colors of the playing song drift slowly while the window is in front. Uses more of the GPU."));
             }
-            settings::setting_hint(ui, tr("The colors of the playing song drift slowly while the window is in front. Uses more of the GPU."));
-            if self.extra.moving_background {
+            if theme_moves || self.extra.moving_background {
                 let b = self.setting(ui, tr("Background motion"));
                 let labels = BackgroundMotionStyle::ALL.map(|(_, label)| tr(label));
                 let mut idx = BackgroundMotionStyle::ALL
@@ -393,6 +398,24 @@ impl Desk {
                         BackgroundMotionStyle::Warp => tr("Liquid motion made from the cover's own colors. Changes with animated covers. Uses a little more CPU."),
                     },
                 );
+                if self.extra.moving_background_style == BackgroundMotionStyle::Warp {
+                    let row = self.setting(ui, tr("Warp darkness"));
+                    let width = (row.width() - 56.).max(80.);
+                    let mut dim = f32::from(self.extra.warp_dim.unwrap_or(100).min(100));
+                    let r = ui.in_rect("warp-dim-slider", sub(row, 0., 2., width, 32.), |ui| {
+                        ui.add(Slider::new(&mut dim, 0.0..=100.0).width(width).scale(0.59).step(1.0).tint(accent_color()))
+                    });
+                    right(ui, sub(row, row.width() - 52., 0., 52., 34.), &format!("{dim:.0}%"), 13., Weight::Medium, MUTED);
+                    if r.changed() {
+                        self.extra.warp_dim = Some(dim.round() as u8);
+                        if r.held {
+                            self.v.color_dirty = true;
+                        } else {
+                            self.save();
+                        }
+                        ui.ctx.request_repaint();
+                    }
+                }
             }
         }
         if !css::spotify() && self.extra.graphics != Graphics::Off {

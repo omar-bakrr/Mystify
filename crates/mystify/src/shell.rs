@@ -410,7 +410,7 @@ impl Desk {
                 Some(Page::User(p)) if !p.image.sources.is_empty() => Some(&p.image),
                 _ => None,
             });
-        let moving = if css::spotify() { css::active().parts.get(css::Part::Backdrop) == 2 } else { self.extra.moving_background };
+        let moving = if css::spotify() { css::active().parts.get(css::Part::Backdrop) >= 2 } else { self.extra.moving_background };
         let motion = if !moving {
             WallpaperMotion::Off
         } else if self.audio.is_playing() {
@@ -421,6 +421,7 @@ impl Desk {
         if moving && self.extra.moving_background_style == BackgroundMotionStyle::Warp {
             self.art.live = song.and_then(|t| self.movie.wash(&t.uri));
         }
+        self.art.warp_shade = f32::from(self.extra.warp_dim.unwrap_or(100).min(100)) / 100.;
         self.art.wallpaper(
             ctx,
             wall.filter(|_| !self.extra.plain),

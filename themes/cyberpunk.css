@@ -43,9 +43,8 @@
   --title-case: upper;
   --panel-titles: on;
   --player-frame: on;
-  --player: top;
   --library: right;
-  --player-cover: picture-disc;
+  --player-cover: square;
   --lists: lines;
   --player-album: on;
   --backdrop: glitch;

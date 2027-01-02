@@ -1628,6 +1628,9 @@ pub struct Extras {
     /// Animation style used when `moving_background` is enabled.
     #[serde(default)]
     pub moving_background_style: BackgroundMotionStyle,
+    /// How dark the veil over the Warp background is, in percent of the usual. Unset is 100.
+    #[serde(default)]
+    pub warp_dim: Option<u8>,
 }
 fn normal_size() -> usize {
     1
