@@ -1,0 +1,88 @@
+/*
+ * @name Cyberpunk
+ * @author omar-bakrr
+ * @layout spotify
+ * @about Acid yellow, hot pink and cyan over midnight violet, with colors that jump while music plays.
+ */
+
+:root {
+  --bg-top: #a8005c;
+  --bg-bottom: #08001c;
+  --bg-glow: #ff2a8a;
+  --panel: #0a0514;
+  --raised: #1d0a36;
+  --hover: #3a1260;
+  --panel-border: #00f0ff;
+  --popup: #12082a;
+
+  --text: #f2fbff;
+  --muted: #9fe8f0;
+  --faint: #8a72b8;
+  --accent: #fcee0a;
+  --ink: #05020d;
+
+  --play-bg: #fcee0a;
+  --play-color: #05020d;
+  --button-active-bg: #ff2a8a;
+  --button-active-color: #05020d;
+  --button-bg: #fcee0a;
+  --button-hover-bg: #00f0ff;
+  --button-color: #05020d;
+  --icon-color: #00f0ff;
+  --icon-hover-bg: #ff2a8a33;
+  --surface-border: #ff2a8a;
+
+  --panel-radius: 0px;
+  --card-radius: 0px;
+  --button-radius: 0px;
+  --cover-radius: 0px;
+  --gap: 14px;
+
+  --font: "Bahnschrift";
+  --title-font: "Bahnschrift";
+  --title-case: upper;
+  --panel-titles: on;
+  --player-frame: on;
+  --player: top;
+  --library: right;
+  --player-cover: picture-disc;
+  --lists: stripes;
+  --player-album: on;
+  --backdrop: moving;
+  --page-tint: 0%;
+}
+
+<script>
+const { theme, Player, settings } = Mystify;
+
+settings.define([
+    { id: "jump", type: "toggle", label: "Neon color jumps while playing", default: true },
+]);
+
+const neon = [
+    { bgTop: "#a8005c", panelBorder: "#00f0ff", surfaceBorder: "#ff2a8a", bgGlow: "#ff2a8a", accent: "#fcee0a", buttonBg: "#fcee0a" },
+    { bgTop: "#00606e", panelBorder: "#ff2a8a", surfaceBorder: "#fcee0a", bgGlow: "#00f0ff", accent: "#00f0ff", buttonBg: "#00f0ff" },
+    { bgTop: "#4b0fb0", panelBorder: "#fcee0a", surfaceBorder: "#00f0ff", bgGlow: "#fcee0a", accent: "#ff6ab5", buttonBg: "#ff6ab5" },
+];
+let step = 0;
+let playing = Boolean(Player.data && !Player.data.isPaused);
+
+function paint() {
+    if (!settings.get("jump")) return theme.reset();
+    const look = neon[step % neon.length];
+    theme.set({ ...look, playBg: look.accent });
+}
+
+Player.addEventListener("onplaypause", (event) => {
+    playing = !(event && event.data && event.data.isPaused);
+});
+settings.onChange(paint);
+// Slow on purpose: fast flashing is hard on the eyes.
+setInterval(() => {
+    if (playing && settings.get("jump")) {
+        step += 1;
+        paint();
+    }
+}, 4000);
+paint();
+</script>
