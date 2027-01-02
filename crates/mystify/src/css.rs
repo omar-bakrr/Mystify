@@ -43,7 +43,7 @@ pub const PARTS: [(&str, &[&str]); 9] = [
     ("--title-case", &["normal", "upper", "lower"]),
     ("--player-cover", &["square", "record", "picture-disc"]),
     ("--player-album", &["off", "on"]),
-    ("--backdrop", &["none", "cover", "moving"]),
+    ("--backdrop", &["none", "cover", "moving", "glitch"]),
     ("--library", &["left", "right"]),
 ];
 /// Which value of [`PARTS`] is set, for each of them.

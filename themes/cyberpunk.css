@@ -2,15 +2,15 @@
  * @name Cyberpunk
  * @author omar-bakrr
  * @layout spotify
- * @about Acid yellow, hot pink and cyan over midnight violet, with colors that jump while music plays.
+ * @about Acid yellow, hot pink and cyan over midnight violet, on a glitching backdrop that flickers.
  */
 
 :root {
   --bg-top: #a8005c;
   --bg-bottom: #08001c;
   --bg-glow: #ff2a8a;
-  --panel: #0a0514;
-  --raised: #1d0a36;
+  --panel: #0a051499;
+  --raised: #1d0a36d0;
   --hover: #3a1260;
   --panel-border: #00f0ff;
   --popup: #12082a;
@@ -46,9 +46,9 @@
   --player: top;
   --library: right;
   --player-cover: picture-disc;
-  --lists: stripes;
+  --lists: lines;
   --player-album: on;
-  --backdrop: moving;
+  --backdrop: glitch;
   --page-tint: 0%;
 }
 

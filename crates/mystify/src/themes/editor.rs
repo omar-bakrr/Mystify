@@ -49,7 +49,7 @@ const PARTS: [(&str, &[&str]); css::PARTS.len()] = [
     ("Letters of titles", &["Normal", "AA", "aa"]),
     ("Cover in the player", &["Square", "Record"]),
     ("Album in the player", &["Off", "On"]),
-    ("Cover behind the app", &["Off", "On", "Moving"]),
+    ("Cover behind the app", &["Off", "On", "Moving", "Glitch"]),
     ("Place of the library", &["Left", "Right"]),
 ];
 

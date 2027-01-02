@@ -380,6 +380,14 @@ impl Desk {
     }
     /// Blurred artwork behind everything.
     fn backdrop(&mut self, ctx: &mut Context, g: ImageId) {
+        // Full screen keeps the cover and its own backgrounds.
+        if css::backdrop() && css::active().parts.get(css::Part::Backdrop) == 3 && !self.v.expanded && !self.v.fullscreen {
+            if self.art.glitch.draw(ctx, playback_motion(ctx)) {
+                return;
+            }
+        } else {
+            self.art.glitch.release(ctx);
+        }
         let p = self.pages.get(&self.route).cloned();
         let song = self.audio.now_playing.as_ref();
         // The cover of the song gets the same colors in the window as in the full player.

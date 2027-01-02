@@ -932,7 +932,7 @@ pub fn right(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color)
 }
 
 // Avoid waking the GPU for decorative motion while unfocused or in energy saver.
-fn playback_motion(ctx: &Context) -> bool {
+pub fn playback_motion(ctx: &Context) -> bool {
     ctx.input.focused && !ctx.theme.reduce_motion && ctx.quality != Quality::Low
 }
 
@@ -1297,6 +1297,7 @@ pub struct Art {
     drift: Drift,
     has_old: bool,
     warp: crate::warp::Warp,
+    pub glitch: crate::glitch::Glitch,
     /// The colors of the animated cover on screen, which the Warp background follows.
     pub live: Option<crate::warp::Wash>,
 }
@@ -1429,6 +1430,7 @@ impl Art {
             }
         }
         self.warp.release(ctx);
+        self.glitch.release(ctx);
         *self = Self::default();
     }
     pub fn trim(&mut self, ctx: &mut Context) {

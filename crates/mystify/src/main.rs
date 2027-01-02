@@ -38,6 +38,7 @@ mod instance;
 mod lab;
 mod media;
 mod mini;
+mod glitch;
 mod mixer;
 mod mix_ui;
 mod found;
