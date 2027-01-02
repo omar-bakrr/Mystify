@@ -8,6 +8,7 @@ mod upnp_cast;
 mod chrome;
 mod connect;
 mod cover_cache;
+mod cover_video;
 mod crash;
 mod credits;
 mod css;

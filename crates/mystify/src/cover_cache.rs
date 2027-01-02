@@ -19,7 +19,7 @@ pub fn prune_now() {
     prune_at(&dir(), BUDGET.load(Ordering::Relaxed));
 }
 
-fn cache_root() -> PathBuf {
+pub(crate) fn cache_root() -> PathBuf {
     if let Ok(p) = std::env::var("MYSTIFY_CACHE") {
         PathBuf::from(p)
     } else {

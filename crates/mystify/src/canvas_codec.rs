@@ -347,31 +347,13 @@ fn scale(frame: &rust_h264::decoder::Frame, vw: usize, vh: usize) -> Option<Vec<
     Some(out)
 }
 
-fn push_frame(
-    frames: &mut Vec<Arc<Vec<u8>>>,
-    index: usize,
-    frame: &rust_h264::decoder::Frame,
-    vw: usize,
-    vh: usize,
-) -> Option<bool> {
-    if index >= 180 {
-        return Some(true);
-    }
-    if index < frames.len() {
-        return Some(false);
-    }
-    let arc = Arc::new(scale(frame, vw, vh)?);
-    while frames.len() < index {
-        frames.push(frames.last().cloned().unwrap_or_else(|| arc.clone()));
-    }
-    frames.push(arc);
-    Some(false)
-}
+/// Takes the time of a frame in seconds and gives it in NV12 when asked. `true` stops.
+type Sink<'a> = dyn FnMut(f64, &rust_h264::decoder::Frame) -> Option<bool> + 'a;
 
-pub fn decode(mp4: &[u8], vw: usize, vh: usize, fps: f64) -> Option<Vec<Arc<Vec<u8>>>> {
+/// Every frame of the video in the order shown, until `sink` says to stop.
+fn each_frame(mp4: &[u8], sink: &mut Sink) -> Option<()> {
     let track = video_track(mp4)?;
     let config = parse_avcc_config(&track.avcc).ok()?;
-    let mut frames: Vec<Arc<Vec<u8>>> = Vec::new();
     if let Some(step) = track.frame_step {
         use rust_h264::threading::ThreadedDecoder;
         let threads = std::thread::available_parallelism()
@@ -383,61 +365,77 @@ pub fn decode(mp4: &[u8], vw: usize, vh: usize, fps: f64) -> Option<Vec<Arc<Vec<
             let _ = decoder.decode_nal(nal).ok()?;
         }
         let mut shown = 0usize;
-        let index = |k: usize| (k as f64 * step * fps).round() as usize;
         for sample in &track.samples {
             let data = mp4.get(sample.offset..sample.offset + sample.size)?;
             for nal in parse_avcc(data, config.length_size) {
                 for frame in decoder.decode_nal(&nal).ok()? {
-                    if push_frame(&mut frames, index(shown), &frame, vw, vh)? {
-                        return Some(frames);
+                    if sink(shown as f64 * step, &frame)? {
+                        return Some(());
                     }
                     shown += 1;
                 }
             }
         }
         for frame in decoder.flush() {
-            if push_frame(&mut frames, index(shown), &frame, vw, vh)? {
-                return Some(frames);
+            if sink(shown as f64 * step, &frame)? {
+                return Some(());
             }
             shown += 1;
         }
-        return (!frames.is_empty()).then_some(frames);
+        return Some(());
     }
     let mut decoder: OrderedDecoder<i64> = OrderedDecoder::new();
     for nal in config.sps_nals.iter().chain(config.pps_nals.iter()) {
         let _ = decoder.decode_nal_with_meta(nal, 0).ok()?;
     }
     let mut base: Option<i64> = None;
-    let accept = |frame: &rust_h264::decoder::Frame,
-                  pts: i64,
-                  frames: &mut Vec<Arc<Vec<u8>>>,
-                  base: &mut Option<i64>| {
-        let start = *base.get_or_insert(pts);
-        let elapsed = pts.saturating_sub(start) as f64 / track.timescale as f64;
-        push_frame(
-            frames,
-            (elapsed * fps).round().max(0.0) as usize,
-            frame,
-            vw,
-            vh,
-        )
+    let seconds = |base: &mut Option<i64>, pts: i64| {
+        pts.saturating_sub(*base.get_or_insert(pts)).max(0) as f64 / track.timescale as f64
     };
     for sample in &track.samples {
         let data = mp4.get(sample.offset..sample.offset + sample.size)?;
         for nal in parse_avcc(data, config.length_size) {
             for (frame, pts) in decoder.decode_nal_with_meta(&nal, sample.pts).ok()? {
-                if accept(&frame, pts, &mut frames, &mut base)? {
-                    return Some(frames);
+                if sink(seconds(&mut base, pts), &frame)? {
+                    return Some(());
                 }
             }
         }
     }
     for (frame, pts) in decoder.flush_with_meta() {
-        if accept(&frame, pts, &mut frames, &mut base)? {
-            return Some(frames);
+        if sink(seconds(&mut base, pts), &frame)? {
+            return Some(());
         }
     }
+    Some(())
+}
+
+pub fn decode(mp4: &[u8], vw: usize, vh: usize, fps: f64) -> Option<Vec<Arc<Vec<u8>>>> {
+    let mut frames: Vec<Arc<Vec<u8>>> = Vec::new();
+    each_frame(mp4, &mut |at, frame| {
+        let index = (at * fps).round() as usize;
+        if index >= 180 {
+            return Some(true);
+        }
+        if index < frames.len() {
+            return Some(false);
+        }
+        let frame = Arc::new(scale(frame, vw, vh)?);
+        while frames.len() < index {
+            frames.push(frames.last().cloned().unwrap_or_else(|| frame.clone()));
+        }
+        frames.push(frame);
+        Some(false)
+    })?;
     (!frames.is_empty()).then_some(frames)
+}
+
+/// The whole video as squares, for [`crate::cover_video`].
+pub fn walk(mp4: &[u8], sink: &mut dyn FnMut(f64, u32, u32, Vec<u8>) -> bool) -> Option<()> {
+    each_frame(mp4, &mut |at, frame| {
+        let edge = crate::cover_video::edge(frame.width as usize, frame.height as usize);
+        Some(!sink(at, edge as u32, edge as u32, scale(frame, edge, edge)?))
+    })
 }
 
 #[cfg(test)]

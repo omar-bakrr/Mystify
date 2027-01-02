@@ -46,6 +46,8 @@ pub enum Event {
     SearchMore(Route, SearchGroup, u64, Result<SearchData, &'static str>),
     Canvas(String, u64, Result<Option<canvas::CanvasInfo>, ()>),
     Movie(String, u64, (u32, u32), Vec<Arc<Vec<u8>>>),
+    /// An extension's cover video: its first frame, and the ones to come.
+    MovieStream(String, u64, Option<(crate::cover_video::Frame, std::sync::mpsc::Receiver<crate::cover_video::Frame>)>),
     History(Option<Vec<RecentItem>>),
     HistoryArt(Vec<String>, Vec<(String, ImageSet)>),
     Changed(Result<Option<String>, &'static str>),
@@ -1636,15 +1638,8 @@ impl Jobs {
     ) -> tokio::task::JoinHandle<()> {
         let j = self.clone();
         tokio::spawn(async move {
-            let frames = tokio::task::spawn_blocking(move || {
-                let bytes = extensions::fetch_remote_bytes(&url, 16 * 1024 * 1024).ok()?;
-                native::decode_canvas_sized(bytes, 384, 384)
-            })
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-            j.send(Event::Movie(uri, token, (384, 384), frames));
+            let video = tokio::task::spawn_blocking(move || crate::cover_video::open(&url)).await.ok().flatten();
+            j.send(Event::MovieStream(uri, token, video));
         })
     }
     pub fn install_from_url(&self, url: String, is_theme: bool, update_file: Option<String>) {

@@ -130,6 +130,11 @@ pub struct Movie {
     last: usize,
     pub frame_w: u32,
     pub frame_h: u32,
+    /// An extension's video arrives frame by frame; `frames` holds the one on screen.
+    stream: Option<std::sync::mpsc::Receiver<crate::cover_video::Frame>>,
+    next: Option<crate::cover_video::Frame>,
+    clock: f64,
+    fresh: bool,
 }
 impl Movie {
     pub fn busy(&self) -> bool {
@@ -157,6 +162,8 @@ impl Movie {
             ctx.remove_image(id)
         }
         self.tex_size = (0, 0);
+        self.stream = None;
+        self.next = None;
         self.frames.clear();
         self.frames.shrink_to_fit();
         self.last = 0;
@@ -201,6 +208,39 @@ impl Movie {
         self.start = now;
         self.last = 0;
     }
+    pub fn stream_loaded(
+        &mut self,
+        now: f64,
+        first: crate::cover_video::Frame,
+        rest: std::sync::mpsc::Receiver<crate::cover_video::Frame>,
+    ) {
+        self.video_loaded(now, vec![first.data], first.width, first.height);
+        self.stream = Some(rest);
+        self.next = None;
+        self.clock = 0.;
+        self.fresh = true;
+    }
+    /// Moves a streamed video on to the frame that is due.
+    fn advance(&mut self, ctx: &mut Context, active: bool) {
+        let Some(stream) = &self.stream else { return };
+        if active {
+            // Time spent out of sight does not count.
+            self.clock += (ctx.time - self.start).clamp(0., 0.1);
+        }
+        self.start = ctx.time;
+        while let Some(frame) = self.next.take().or_else(|| stream.try_recv().ok()) {
+            if frame.at > self.clock {
+                self.next = Some(frame);
+                break;
+            }
+            self.frames[0] = frame.data;
+            self.fresh = true;
+        }
+        if active {
+            let wait = self.next.as_ref().map_or(0.01, |f| f.at - self.clock);
+            ctx.request_repaint_after(Duration::from_secs_f64(wait.clamp(0.005, 0.1)))
+        }
+    }
     pub fn video_failed(&mut self, now: f64) {
         self.frames.clear();
         self.frames.shrink_to_fit();
@@ -221,18 +261,23 @@ impl Movie {
             && (ui.ctx.input.focused || self.external)
             && !ui.ctx.theme.reduce_motion
             && ui.ctx.quality != Quality::Low;
-        if active {
-            let dt = (ui.ctx.time - self.start) * FPS;
-            ui.ctx.request_repaint_after(Duration::from_secs_f64(
-                ((1. - dt.fract()) / FPS).max(0.005),
-            ))
+        let idx = if self.stream.is_some() {
+            self.advance(ui.ctx, active);
+            0
         } else {
-            self.start = ui.ctx.time - self.last as f64 / FPS
-        }
-        let idx = if active {
-            ((ui.ctx.time - self.start) * FPS) as usize % self.frames.len()
-        } else {
-            self.last
+            if active {
+                let dt = (ui.ctx.time - self.start) * FPS;
+                ui.ctx.request_repaint_after(Duration::from_secs_f64(
+                    ((1. - dt.fract()) / FPS).max(0.005),
+                ))
+            } else {
+                self.start = ui.ctx.time - self.last as f64 / FPS
+            }
+            if active {
+                ((ui.ctx.time - self.start) * FPS) as usize % self.frames.len()
+            } else {
+                self.last
+            }
         };
         let (fw, fh) = (self.frame_w.max(2), self.frame_h.max(2));
         if self.tex_size != (fw, fh) {
@@ -241,7 +286,7 @@ impl Movie {
             }
             self.tex_size = (0, 0);
         }
-        if idx != self.last || self.tex.is_none() {
+        if std::mem::take(&mut self.fresh) || idx != self.last || self.tex.is_none() {
             self.tex = ui
                 .ctx
                 .upload_nv12(self.tex, fw, fh, self.frames[idx].clone());

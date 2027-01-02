@@ -369,6 +369,9 @@ pub fn decode_canvas_sized(bytes: Vec<u8>, width: u32, height: u32) -> Option<Ve
     super::canvas_codec::decode(&bytes, width as usize, height as usize, FPS)
 }
 
+#[cfg(not(windows))]
+pub use super::canvas_codec::walk as walk_video;
+
 /// IANA name of the time zone set in Windows.
 #[cfg(windows)]
 pub fn time_zone() -> Option<String> {
@@ -409,9 +412,36 @@ pub fn decode_canvas(bytes: Vec<u8>) -> Option<Vec<Arc<Vec<u8>>>> {
 
 #[cfg(windows)]
 pub fn decode_canvas_sized(bytes: Vec<u8>, width: u32, height: u32) -> Option<Vec<Arc<Vec<u8>>>> {
+    let mut frames: Vec<Arc<Vec<u8>>> = Vec::new();
+    read_video(&bytes, Some((width as usize, height as usize)), &mut |elapsed, _, _, frame| {
+        let index = (elapsed * FPS).round() as usize;
+        if index >= frames.len() {
+            let frame = Arc::new(frame());
+            while frames.len() < index.min(179) {
+                frames.push(frames.last().cloned().unwrap_or_else(|| frame.clone()))
+            }
+            frames.push(frame);
+        }
+        frames.len() < 180
+    })?;
+    Some(frames)
+}
+
+/// The whole video as squares, for [`crate::cover_video`].
+#[cfg(windows)]
+pub fn walk_video(bytes: &[u8], sink: &mut dyn FnMut(f64, u32, u32, Vec<u8>) -> bool) -> Option<()> {
+    read_video(bytes, None, &mut |at, w, h, frame| sink(at, w, h, frame()))
+}
+
+/// Every frame in NV12, in `size` or as the largest square, until `sink` returns `false`.
+#[cfg(windows)]
+fn read_video(
+    bytes: &[u8],
+    size: Option<(usize, usize)>,
+    sink: &mut dyn FnMut(f64, u32, u32, &dyn Fn() -> Vec<u8>) -> bool,
+) -> Option<()> {
     // The source is an in-memory Canvas MP4, never an episode video or URL.
     unsafe {
-        let (dw, dh) = (width.max(2) as usize & !1, height.max(2) as usize & !1);
         let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
         // RPC_E_CHANGED_MODE (0x80010106) means this worker thread already has an STA COM
         // apartment initialized; Media Foundation still works and we must not CoUninitialize it.
@@ -426,7 +456,7 @@ pub fn decode_canvas_sized(bytes: Vec<u8>, width: u32, height: u32) -> Option<Ve
         let _apt = Apartment(owns_com);
         MFStartup(MF_VERSION, MFSTARTUP_FULL).ok()?;
         let _mf = Media;
-        let mem = SHCreateMemStream(Some(&bytes))?;
+        let mem = SHCreateMemStream(Some(bytes))?;
         let stream = MFCreateMFByteStreamOnStream(&mem).ok()?;
         let reader = MFCreateSourceReaderFromByteStream(&stream, None).ok()?;
         let video = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
@@ -443,10 +473,17 @@ pub fn decode_canvas_sized(bytes: Vec<u8>, width: u32, height: u32) -> Option<Ve
         if !(2..=4096).contains(&w) || !(2..=4096).contains(&h) || w % 2 != 0 || h % 2 != 0 {
             return None;
         }
+        let (dw, dh) = match size {
+            Some((width, height)) => (width.max(2) & !1, height.max(2) & !1),
+            None => {
+                let edge = super::cover_video::edge(w, h);
+                (edge, edge)
+            }
+        };
         let mut tmp = vec![0; w * h * 3 / 2];
-        let mut frames = Vec::new();
         let mut origin = None;
-        for _ in 0..900 {
+        // Canvas is short; the bound is for a file that never ends.
+        for _ in 0..20_000 {
             let (mut flags, mut ts, mut sample) = (0, 0, None);
             reader
                 .ReadSample(
@@ -458,15 +495,11 @@ pub fn decode_canvas_sized(bytes: Vec<u8>, width: u32, height: u32) -> Option<Ve
                     Some(&mut sample),
                 )
                 .ok()?;
-            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 || frames.len() >= 180 {
+            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
                 break;
             }
             let Some(s) = sample else { continue };
             let elapsed = ts.saturating_sub(*origin.get_or_insert(ts)) as f64 / 10_000_000.;
-            let index = (elapsed * FPS).round() as usize;
-            if index < frames.len() {
-                continue;
-            }
             let buf = s.ConvertToContiguousBuffer().ok()?;
             let plane = buf.cast::<IMF2DBuffer>().ok();
             let (pitch, rows, len) = if let Some(ref p) = plane {
@@ -506,13 +539,12 @@ pub fn decode_canvas_sized(bytes: Vec<u8>, width: u32, height: u32) -> Option<Ve
                     return None;
                 }
             }
-            let frame = Arc::new(scale_to(&tmp, w, h, pitch, rows, dw, dh));
-            while frames.len() < index.min(179) {
-                frames.push(frames.last().cloned().unwrap_or_else(|| frame.clone()))
+            let frame = || scale_to(&tmp, w, h, pitch, rows, dw, dh);
+            if !sink(elapsed, dw as u32, dh as u32, &frame) {
+                break;
             }
-            frames.push(frame);
         }
-        Some(frames)
+        Some(())
     }
 }
 // MF may expose coded macroblocks (e.g. 1088 wide) around a 1080px picture.

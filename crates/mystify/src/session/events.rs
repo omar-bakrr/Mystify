@@ -50,6 +50,7 @@ impl Desk {
             Event::ArtworkDownloaded(Err(message)) => ctx.toast(Some(Icon::Warning), message),
             Event::Canvas(u, token, result) => self.canvas_found(ctx, &u, token, result),
             Event::Movie(u, token, size, frames) => self.canvas_decoded(ctx, &u, token, size, frames),
+            Event::MovieStream(u, token, video) => self.cover_video_opened(ctx, &u, token, video),
             Event::History(searches) => {
                 if let Some(s) = searches {
                     self.v.history_searches = s;
@@ -799,6 +800,22 @@ impl Desk {
             self.movie.video_failed(ctx.time);
         } else {
             self.movie.video_loaded(ctx.time, frames, size.0, size.1);
+        }
+    }
+
+    fn cover_video_opened(
+        &mut self,
+        ctx: &Context,
+        uri: &str,
+        token: u64,
+        video: Option<(crate::cover_video::Frame, std::sync::mpsc::Receiver<crate::cover_video::Frame>)>,
+    ) {
+        if self.movie.uri != uri || self.movie.token != token || self.movie.task.take().is_none() {
+            return;
+        }
+        match video {
+            Some((first, rest)) => self.movie.stream_loaded(ctx.time, first, rest),
+            None => self.movie.video_failed(ctx.time),
         }
     }
 
